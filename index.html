@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Мой капитал</title>
+<style>
+:root{--bg:#F2F4F1;--card:#fff;--ink:#16211D;--mute:#6B7771;--line:#E3E8E4;--up:#0F7B5F;--dn:#C23B22;--track:#E6EBE7;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0F1512;--card:#18201C;--ink:#E8EFEA;--mute:#8E9A93;--line:#26302B;--up:#3CCB9E;--dn:#FF7A5C;--track:#26302B;color-scheme:dark}}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+main{max-width:520px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:15px;font-weight:500;color:var(--mute);margin:8px 0 2px}
+h2{font-size:18px;font-weight:600;margin:32px 0 12px}
+.big{font-size:40px;font-weight:700;letter-spacing:-.03em;line-height:1.1;font-variant-numeric:tabular-nums}
+.up{color:var(--up)}.dn{color:var(--dn)}.mute{color:var(--mute)}
+.meta{display:flex;gap:18px;margin-top:10px;flex-wrap:wrap}
+.meta span{display:block;font-size:12px;color:var(--mute)}
+.card{background:var(--card);border-radius:16px;border:1px solid var(--line)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 16px;border:0;border-bottom:1px solid var(--line);width:100%;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.card>.row:last-child{border-bottom:0}
+.nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub{font-size:12.5px;color:var(--mute)}
+.r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.l{min-width:0;flex:1}
+.seg{display:flex;gap:6px;overflow-x:auto;padding-bottom:10px;scrollbar-width:none}
+.seg button{border:1px solid var(--line);background:var(--card);color:var(--ink);font:500 14px inherit;font-family:inherit;padding:8px 14px;border-radius:20px;cursor:pointer;white-space:nowrap}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible{outline:2px solid var(--up);outline-offset:2px}
+.bar{height:6px;border-radius:3px;background:var(--track);margin-top:8px;overflow:hidden}
+.bar b{display:block;height:100%;border-radius:3px;background:var(--up)}
+.item{padding:12px 16px;border-bottom:1px solid var(--line)}
+.card>.item:last-child{border-bottom:0}
+.top{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}
+.kv{display:flex;justify-content:space-between;padding:11px 16px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;gap:12px}
+.card>.kv:last-child{border-bottom:0}
+.kv span:first-child{color:var(--mute)}
+.ov{position:fixed;inset:0;background:var(--bg);overflow:auto;padding:calc(env(safe-area-inset-top,0px) + 16px) 16px calc(env(safe-area-inset-bottom,0px) + 40px);z-index:20}
+.ov>div{max-width:520px;margin:0 auto}
+.back,.lnk{border:0;background:none;color:var(--up);font:600 15px inherit;font-family:inherit;padding:8px 0;cursor:pointer}
+.in{display:block;width:100%;margin-top:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:12px;font:inherit;font-size:16px}
+textarea.in{resize:vertical}
+.btn{display:block;width:100%;margin-top:12px;border:0;border-radius:12px;padding:13px;background:var(--ink);color:var(--bg);font:600 16px inherit;font-family:inherit;cursor:pointer}
+.msg{margin-top:14px;font-size:14px}
+.note{font-size:12.5px;color:var(--mute);margin-top:28px}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<div class="ov" id="ov" hidden></div>
+<script>
+const BASE='https://invest-public-api.tbank.ru/rest/tinkoff.public.invest.api.contract.v1.';
+const $=id=>document.getElementById(id), app=$('app'), ov=$('ov');
+const nf=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+const nq=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:4});
+const SY={rub:'₽',usd:'$',eur:'€',cny:'¥',hkd:'HK$'};
+const esc=t=>String(t==null?'':t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const q=v=>v?Number(v.units||0)+(v.nano||0)/1e9:0;
+const m=(n,c='rub')=>nf.format(n)+'\u00A0'+(SY[c]||c);
+const s=(n,c='rub')=>(n>0?'+':n<0?'−':'')+nf.format(Math.abs(n))+'\u00A0'+(SY[c]||c);
+const pc=n=>(n>0?'+':n<0?'−':'')+nf.format(Math.abs(n))+'%';
+const cls=n=>n>0?'up':n<0?'dn':'mute';
+const TYPE={share:'Акция',bond:'Облигация',etf:'Фонд',currency:'Валюта',futures:'Фьючерс',sp:'Структурная нота',option:'Опцион',commodity:'Товар'};
+let TOKEN='',DATA=[],A=[],per='day',upd='',NM={};
+let ST={};try{ST=JSON.parse(localStorage.getItem('cap2')||'{}')}catch(e){}
+const save=()=>{try{localStorage.setItem('cap2',JSON.stringify(ST))}catch(e){}};
+
+/* ---------- защита токена PIN-кодом ---------- */
+const te=new TextEncoder(),td=new TextDecoder();
+const b64=u=>btoa(String.fromCharCode(...u)),ub=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
+async function dk(pin,salt){const k=await crypto.subtle.importKey('raw',te.encode(pin),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:310000,hash:'SHA-256'},k,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+async function seal(t,pin){const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));const c=await crypto.subtle.encrypt({name:'AES-GCM',iv},await dk(pin,salt),te.encode(t));return JSON.stringify({s:b64(salt),i:b64(iv),c:b64(new Uint8Array(c))})}
+async function unseal(blob,pin){const o=JSON.parse(blob);return td.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:ub(o.i)},await dk(pin,ub(o.s)),ub(o.c)))}
+const getBlob=()=>{try{return localStorage.getItem('tok')}catch(e){return null}};
+
+function lock(msg){
+  const has=!!getBlob();
+  ov.hidden=true;
+  app.innerHTML=`<h1>Мой капитал</h1><div class="big" style="font-size:28px">${has?'Введите PIN':'Первый вход'}</div>
+  ${has?'':'<p class="sub">Токен «только чтение» хранится на этом устройстве только в зашифрованном виде.</p><input class="in" id="tk" type="password" placeholder="Токен T-Invest API" autocomplete="off" autocapitalize="off">'}
+  <input class="in" id="pin" type="password" inputmode="numeric" placeholder="${has?'PIN':'Придумайте PIN, не короче 6 цифр'}" autocomplete="off">
+  <button class="btn" id="go">${has?'Войти':'Сохранить и войти'}</button>
+  ${has?'<button class="lnk" id="rs">Сбросить токен</button>':''}
+  <div class="msg dn" id="msg">${esc(msg||'')}</div>`;
+  $('go').onclick=async()=>{
+    const pin=$('pin').value,msg=$('msg');
+    try{
+      if(has){TOKEN=await unseal(getBlob(),pin)}
+      else{
+        const t=$('tk').value.trim();
+        if(!t){msg.textContent='Вставьте токен.';return}
+        if(pin.length<6){msg.textContent='PIN должен быть не короче 6 символов.';return}
+        localStorage.setItem('tok',await seal(t,pin));TOKEN=t;
+      }
+    }catch(e){msg.textContent=has?'Неверный PIN.':'Не удалось сохранить токен в браузере.';return}
+    start();
+  };
+  if(has)$('rs').onclick=()=>{if(confirm('Удалить сохранённый токен с этого устройства?')){try{localStorage.removeItem('tok')}catch(e){}lock()}};
+}
+
+/* ---------- данные ---------- */
+async function api(p,b){
+  const r=await fetch(BASE+p,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+TOKEN},body:JSON.stringify(b)});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.message||('HTTP '+r.status));
+  return j;
+}
+function goalFromName(n){
+  const x=/(\d+(?:[.,]\d+)?)\s*(млн|тыс)/i.exec(n);
+  return x?Number(x[1].replace(',','.'))*(/млн/i.test(x[2])?1e6:1e3):0;
+}
+async function load(){
+  const acc=((await api('UsersService/GetAccounts',{})).accounts||[]).filter(a=>!a.status||a.status==='ACCOUNT_STATUS_OPEN');
+  DATA=await Promise.all(acc.map(async a=>({id:a.id,name:a.name||a.id,p:await api('OperationsService/GetPortfolio',{accountId:a.id,currency:'RUB'})})));
+  A=DATA.map(x=>({id:x.id,name:x.name,p:x.p,v:q(x.p.totalAmountPortfolio),d:q(x.p.dailyYield),dp:q(x.p.dailyYieldRelative),ey:q(x.p.expectedYield),pos:x.p.positions||[]}));
+  A.sort((a,b)=>b.v-a.v);
+  upd=new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+}
+async function start(){
+  app.innerHTML='<h1>Мой капитал</h1><div class="big" style="font-size:28px">Загружаю…</div>';
+  try{await load();view()}catch(e){
+    app.innerHTML=`<h1>Мой капитал</h1><div class="big" style="font-size:24px">Не удалось загрузить</div><p class="msg dn">${esc(e.message)}</p><button class="btn" id="rt">Повторить</button><button class="lnk" id="lk">Выйти</button>`;
+    $('rt').onclick=start;$('lk').onclick=()=>{TOKEN='';lock()};
+  }
+}
+const goalOf=a=>ST['g'+a.id]!=null?+ST['g'+a.id]:goalFromName(a.name);
+const gpct=(v,g)=>g?Math.min(100,Math.round(v/g*100)):0;
+const pv=a=>per==='day'?`<span class="${cls(a.d)} sub">${s(a.d)} · ${pc(a.dp)}</span>`:per==='all'?`<span class="${cls(a.ey)} sub">${pc(a.ey)} по позициям</span>`:`<span class="mute sub">нет данных</span>`;
+
+/* ---------- экран капитала ---------- */
+function view(){
+  ov.hidden=true;
+  const tv=A.reduce((x,a)=>x+a.v,0),td=A.reduce((x,a)=>x+a.d,0),tdp=tv-td?td/(tv-td)*100:0;
+  const goal=ST.gT!=null?+ST.gT:5000000;
+  const sm=k=>A.reduce((x,a)=>x+q(a.p[k]),0);
+  const C=[['Фонды',sm('totalAmountEtfs')],['Облигации',sm('totalAmountBonds')],['Акции',sm('totalAmountShares')],['Валюта',sm('totalAmountCurrencies')],['Фьючерсы',sm('totalAmountFutures')]];
+  const other=tv-C.reduce((x,c)=>x+c[1],0); if(Math.abs(other)>1)C.push(['Прочее',other]);
+  const [ti,tf]=nf.format(tv).split(',');
+  app.innerHTML=`
+  <h1>Мой капитал</h1>
+  <div class="big">${ti}<span class="mute" style="font-size:22px;font-weight:500">,${tf} ₽</span></div>
+  <div class="sub" style="margin-top:6px">Цель: ${m(goal)} · ${gpct(tv,goal)}%</div>
+  <div class="meta">
+   <div><span>За день</span><b class="${cls(td)}">${s(td)} · ${pc(tdp)}</b></div>
+   <div><span>Обновлено</span><b>${upd}</b></div>
+  </div>
+  <h2>Счета</h2>
+  <div class="seg">${[['day','За день'],['year','С начала года'],['all','За всё время']].map(x=>`<button data-p="${x[0]}" aria-pressed="${x[0]===per}">${x[1]}</button>`).join('')}</div>
+  <div class="card">${A.map((a,i)=>`<button class="row" data-k="${i}"><span class="l"><span class="nm" style="display:block">${esc(a.name)}</span></span><span class="r"><b>${m(a.v)}</b><br>${pv(a)}</span></button>`).join('')}</div>
+  <h2>Классы активов</h2>
+  <div class="card">${C.filter(c=>c[1]>0).map(c=>{const p=c[1]/tv*100;return `<div class="item"><div class="top"><span>${c[0]}</span><b>${m(c[1])}</b></div><div class="top sub"><span>${nf.format(p)}%</span><span></span></div><div class="bar"><b style="width:${Math.max(p,.5)}%"></b></div></div>`}).join('')}</div>
+  <button class="btn" id="rf">Обновить данные</button>
+  <button class="lnk" id="lk">Заблокировать</button>
+  <p class="note">Прочерки появятся после подключения операций: «с начала года», прибыль в рублях, дивиденды. Счёт Freedom пока не включён.</p>`;
+  $('rf').onclick=start;$('lk').onclick=()=>{TOKEN='';lock()};
+}
+document.addEventListener('click',e=>{
+  const p=e.target.closest('[data-p]');if(p){per=p.dataset.p;view();return}
+  const k=e.target.closest('[data-k]');if(k)openAcc(+k.dataset.k);
+});
+
+/* ---------- экран счёта ---------- */
+async function loadNames(a){
+  const ids=[...new Set(a.pos.map(p=>p.instrumentUid).filter(u=>u&&!NM[u]))].slice(0,40);
+  await Promise.all(ids.map(async u=>{try{NM[u]=(await api('InstrumentsService/GetInstrumentBy',{idType:'INSTRUMENT_ID_TYPE_UID',id:u})).instrument.name}catch(e){NM[u]=''}}));
+}
+function openAcc(i){
+  const a=A[i];ov.hidden=false;ov.scrollTop=0;
+  const paint=()=>{
+    const g=goalOf(a),gp=gpct(a.v,g);
+    const P=[...a.pos].map(p=>{const c=(p.currentPrice&&p.currentPrice.currency)||'rub';return {p,c,val:q(p.quantity)*(q(p.currentPrice)+q(p.currentNkd))}}).sort((x,y)=>y.val-x.val);
+    ov.innerHTML=`<div>
+    <button class="back" id="bk">‹ Все счета</button>
+    <h1>${esc(a.name)}</h1><div class="big" style="font-size:34px">${m(a.v)}</div>
+    <div class="sub" style="margin-top:6px">${g?`Цель: ${m(g)} · ${gp}%`:'Цель не задана'}</div>
+    <h2>Показатели</h2><div class="card">
+     <div class="kv"><span>За день</span><b class="${cls(a.d)}">${s(a.d)} · ${pc(a.dp)}</b></div>
+     <div class="kv"><span>Доходность позиций</span><b class="${cls(a.ey)}">${pc(a.ey)}</b></div>
+     <div class="kv"><span>За вчера</span><b class="mute">—</b></div>
+     <div class="kv"><span>С начала года</span><b class="mute">—</b></div>
+    </div>
+    <h2>Цель</h2><div class="card">
+     <div class="item">${g?`<div class="top"><b>${m(a.v)} из ${m(g)}</b><b>${gp}%</b></div><div class="bar"><b style="width:${gp}%"></b></div><div class="sub" style="margin-top:8px">Осталось ${m(Math.max(0,g-a.v))}</div>`:'<div class="sub">Сумма цели не задана. Укажите её ниже.</div>'}</div>
+     <div class="item"><label class="sub" for="gt">Сумма цели, ₽ (по умолчанию берётся из названия счёта)</label><input class="in" id="gt" type="number" inputmode="decimal" value="${g||''}" placeholder="Например, 1000000"></div>
+    </div>
+    <h2>Заметки</h2><textarea class="in" id="nt" rows="5" placeholder="Зачем этот счёт, правила пополнения, планы">${esc(ST['n'+a.id]||'')}</textarea>
+    <h2>Состав</h2><div class="card">${P.length?P.map(x=>`<div class="item"><div class="top"><span class="nm">${esc(NM[x.p.instrumentUid]||x.p.ticker||x.p.figi||'—')}</span><b>${m(x.val,x.c)}</b></div><div class="top sub"><span>${TYPE[x.p.instrumentType]||''} · ${nq.format(q(x.p.quantity))} шт.</span><span class="${cls(q(x.p.expectedYield))}">${pc(q(x.p.expectedYield))}</span></div></div>`).join(''):'<div class="item sub">Позиций нет</div>'}</div>
+    </div>`;
+    $('bk').onclick=()=>{ov.hidden=true;view()};
+    $('gt').onchange=e=>{ST['g'+a.id]=+e.target.value||0;save();paint()};
+    $('nt').oninput=e=>{ST['n'+a.id]=e.target.value;save()};
+  };
+  paint();
+  loadNames(a).then(()=>{if(!ov.hidden&&document.activeElement.id!=='nt')paint()});
+}
+lock();
+</script>
+</body>
+</html>
