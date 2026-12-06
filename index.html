@@ -63,7 +63,7 @@ const s=(n,c='rub')=>(n>0?'+':n<0?'−':'')+nf.format(Math.abs(n))+'\u00A0'+(SY[
 const pc=n=>(n>0?'+':n<0?'−':'')+nf.format(Math.abs(n))+'%';
 const cls=n=>n>0?'up':n<0?'dn':'mute';
 const TYPE={share:'Акция',bond:'Облигация',etf:'Фонд',currency:'Валюта',futures:'Фьючерс',sp:'Структурная нота',option:'Опцион',commodity:'Товар'};
-let TOKEN='',PIN='',FR=null,DATA=[],A=[],per='day',upd='',NM={};
+let TOKEN='',PIN='',FR=null,CB=null,FXR={},DATA=[],A=[],per='day',upd='',NM={};
 let ST={};try{ST=JSON.parse(localStorage.getItem('cap2')||'{}')}catch(e){}
 const save=()=>{try{localStorage.setItem('cap2',JSON.stringify(ST))}catch(e){}};
 
@@ -115,12 +115,12 @@ async function load(){
   const acc=((await api('UsersService/GetAccounts',{})).accounts||[]).filter(a=>!a.status||a.status==='ACCOUNT_STATUS_OPEN');
   DATA=await Promise.all(acc.map(async a=>({id:a.id,name:a.name||a.id,p:await api('OperationsService/GetPortfolio',{accountId:a.id,currency:'RUB'})})));
   A=DATA.map(x=>({id:x.id,name:x.name,p:x.p,v:q(x.p.totalAmountPortfolio),d:q(x.p.dailyYield),dp:q(x.p.dailyYieldRelative),ey:q(x.p.expectedYield),pos:x.p.positions||[]}));
-  await loadFR();await refreshFR();addFR();
+  CB=await cbrRate();await loadFR();await refreshFR();addFR();
   upd=new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
 }
 async function start(){
   app.innerHTML='<h1>Мой капитал</h1><div class="big" style="font-size:28px">Загружаю…</div>';
-  try{await load();view()}catch(e){
+  try{await load();view();enrich().then(n=>{if(n&&ov.hidden&&A.length)view()})}catch(e){
     app.innerHTML=`<h1>Мой капитал</h1><div class="big" style="font-size:24px">Не удалось загрузить</div><p class="msg dn">${esc(e.message)}</p><button class="btn" id="rt">Повторить</button><button class="lnk" id="lk">Выйти</button>`;
     $('rt').onclick=start;$('lk').onclick=()=>{TOKEN='';lock()};
   }
@@ -134,9 +134,9 @@ function view(){
   ov.hidden=true;
   const tv=A.reduce((x,a)=>x+(a.rub||a.v),0),td=A.reduce((x,a)=>x+a.d,0),tdp=tv-td?td/(tv-td)*100:0;
   const goal=ST.gT!=null?+ST.gT:5000000;
-  const sm=k=>A.reduce((x,a)=>x+(a.cls?(a.cls[k]||0):q(a.p[k])),0);
-  const C=[['Фонды',sm('totalAmountEtfs')],['Облигации',sm('totalAmountBonds')],['Акции',sm('totalAmountShares')],['Валюта',sm('totalAmountCurrencies')],['Фьючерсы',sm('totalAmountFutures')]];
-  const other=tv-C.reduce((x,c)=>x+c[1],0); if(Math.abs(other)>1)C.push(['Прочее',other]);
+  const K=classTotals(A);
+  
+  
   const [ti,tf]=nf.format(tv).split(',');
   app.innerHTML=`
   <h1>Мой капитал</h1>
@@ -150,7 +150,7 @@ function view(){
   <div class="seg">${[['day','За день'],['year','С начала года'],['all','За всё время']].map(x=>`<button data-p="${x[0]}" aria-pressed="${x[0]===per}">${x[1]}</button>`).join('')}</div>
   <div class="card">${A.map((a,i)=>`<button class="row" data-k="${i}"><span class="l"><span class="nm" style="display:block">${esc(a.name)}</span></span><span class="r"><b>${m(a.v,a.c||'rub')}</b><br>${pv(a)}</span></button>`).join('')}</div>
   <h2>Классы активов</h2>
-  <div class="card">${C.filter(c=>c[1]>0).map(c=>{const p=c[1]/tv*100;return `<div class="item"><div class="top"><span>${c[0]}</span><b>${m(c[1])}</b></div><div class="top sub"><span>${nf.format(p)}%</span><span></span></div><div class="bar"><b style="width:${Math.max(p,.5)}%"></b></div></div>`}).join('')}</div>
+  ${classCard(K,tv)}
   <button class="btn" id="fb" style="background:var(--card);color:var(--ink);border:1px solid var(--line)">Загрузить отчёт Freedom (JSON)</button><input type="file" id="fi" accept=".json,application/json" hidden>
   <button class="btn" id="rf">Обновить данные</button>
   <button class="lnk" id="lk">Заблокировать</button>
@@ -183,13 +183,14 @@ function openAcc(i){
      <div class="kv"><span>За вчера</span><b class="mute">—</b></div>
      <div class="kv"><span>С начала года</span><b class="mute">—</b></div>
     </div>
+    <h2>Классы активов</h2>${classCard(classes(a),a.v)}
     <h2>Цель</h2><div class="card">
      <div class="item">${g?`<div class="top"><b>${m(a.v)} из ${m(g)}</b><b>${gp}%</b></div><div class="bar"><b style="width:${gp}%"></b></div><div class="sub" style="margin-top:8px">Осталось ${m(Math.max(0,g-a.v))}</div>`:'<div class="sub">Сумма цели не задана. Укажите её ниже.</div>'}</div>
      <div class="item"><label class="sub" for="gt">Сумма цели, ₽ (по умолчанию берётся из названия счёта)</label><input class="in" id="gt" type="number" inputmode="decimal" value="${g||''}" placeholder="Например, 1000000"></div>
     </div>
-    <h2>Заметки</h2><textarea class="in" id="nt" rows="5" placeholder="Зачем этот счёт, правила пополнения, планы">${esc(ST['n'+a.id]||'')}</textarea>
     <h2>Состав</h2><div class="card">${P.length?P.map(x=>`<div class="item"><div class="top"><span class="nm">${esc(NM[x.p.instrumentUid]||x.p.ticker||x.p.figi||'—')}</span><b>${m(x.val,x.c)}</b></div><div class="top sub"><span>${TYPE[x.p.instrumentType]||''} · ${nq.format(q(x.p.quantity))} шт.</span><span class="${cls(q(x.p.expectedYield))}">${pc(q(x.p.expectedYield))}</span></div></div>`).join(''):'<div class="item sub">Позиций нет</div>'}</div>
     ${FU.length?`<h2>Фьючерсы</h2><div class="card">${FU.map(x=>`<div class="item"><div class="top"><span class="nm">${esc(NM[x.p.instrumentUid]||x.p.ticker||x.p.figi||'—')}</span><b class="${cls(q(x.p.varMargin))}">${s(q(x.p.varMargin))}</b></div><div class="top sub"><span>${nq.format(q(x.p.quantity))} контр.</span><span>вариационная маржа</span></div></div>`).join('')}</div><div class="sub" style="margin-top:8px">Для фьючерсов показана вариационная маржа в рублях. Стоимость позиции и процент доходности для них не считаются.</div>`:''}
+    <h2>Заметки</h2><textarea class="in" id="nt" rows="5" placeholder="Зачем этот счёт, правила пополнения, планы">${esc(ST['n'+a.id]||'')}</textarea>
     </div>`;
     $('bk').onclick=()=>{ov.hidden=true;view()};
     $('gt').onchange=e=>{ST['g'+a.id]=+e.target.value||0;save();paint()};
@@ -198,20 +199,73 @@ function openAcc(i){
   paint();
   loadNames(a).then(()=>{if(!ov.hidden&&document.activeElement.id!=='nt')paint()});
 }
+/* ---------- классы активов ---------- */
+const SHORT_Y=3; // облигации до 3 лет до погашения считаются короткими
+let TRIED={};
+function classes(a){
+  const C={etf:0,bs:0,bl:0,sr:0,sf:0,cur:0,fut:0};
+  if(a.fr){C.etf=a.cls.totalAmountEtfs;C.sf=a.cls.totalAmountShares;C.cur=a.cls.totalAmountCurrencies;return C}
+  const p=a.p,I=ST.inf||{},W={sr:0,sf:0,bs:0,bl:0};
+  a.pos.forEach(x=>{
+    const t=x.instrumentType,cur=String((x.currentPrice&&x.currentPrice.currency)||'rub').toLowerCase();
+    const v=q(x.quantity)*(q(x.currentPrice)+q(x.currentNkd))*(cur==='rub'?1:(FXR[cur.toUpperCase()]||FXR.USD||80));
+    const i=I[x.instrumentUid]||{};
+    if(t==='futures')C.fut+=q(x.varMargin);
+    else if(t==='share'){if(i.cr?i.cr==='RU':cur==='rub')W.sr+=v;else W.sf+=v}
+    else if(t==='bond'){const y=i.m&&new Date(i.m).getFullYear()>1980?(new Date(i.m)-Date.now())/3.15576e10:99;if(y<=SHORT_Y)W.bs+=v;else W.bl+=v}
+  });
+  C.etf=q(p.totalAmountEtfs);C.cur=q(p.totalAmountCurrencies);
+  const sh=q(p.totalAmountShares),bo=q(p.totalAmountBonds),ws=W.sr+W.sf,wb=W.bs+W.bl;
+  if(ws>0){C.sr=sh*W.sr/ws;C.sf=sh*W.sf/ws}else C.sf=sh;
+  if(wb>0){C.bs=bo*W.bs/wb;C.bl=bo*W.bl/wb}else C.bl=bo;
+  return C;
+}
+function classTotals(list){const K={etf:0,bs:0,bl:0,sr:0,sf:0,cur:0,fut:0};list.forEach(a=>{const c=classes(a);for(const k in K)K[k]+=c[k]||0});return K}
+function classCard(K,base){
+  const row=(n,v,sub)=>{const p=base?v/base*100:0;return `<div class="item"${sub?' style="padding-left:32px"':''}><div class="top"><span${sub?' class="sub"':''}>${n}</span><b>${m(v)}</b></div><div class="top sub"><span>${nf.format(p)}%</span><span></span></div><div class="bar"><b style="width:${Math.max(Math.min(p,100),.5)}%"></b></div></div>`};
+  const bonds=K.bs+K.bl,shares=K.sr+K.sf,other=base-(K.etf+bonds+shares+K.cur);
+  let h='';
+  if(K.etf>0)h+=row('Фонды',K.etf);
+  if(bonds>0)h+=row('Облигации',bonds)+(K.bs>0?row('Короткие, до '+SHORT_Y+' лет',K.bs,1):'')+(K.bl>0?row('Длинные, больше '+SHORT_Y+' лет',K.bl,1):'');
+  if(shares>0)h+=row('Акции',shares)+(K.sr>0?row('Российские',K.sr,1):'')+(K.sf>0?row('Зарубежные',K.sf,1):'');
+  if(K.cur>0)h+=row('Валюта',K.cur);
+  if(other>base*.005)h+=row('Прочее',other);
+  if(K.fut)h+=`<div class="item"><div class="top"><span>Фьючерсы</span><b class="${cls(K.fut)}">${s(K.fut)}</b></div><div class="top sub"><span>вариационная маржа, в доли портфеля не входит</span><span></span></div></div>`;
+  return `<div class="card">${h||'<div class="item sub">Нет данных</div>'}</div>`;
+}
+async function enrich(){
+  ST.inf=ST.inf||{};
+  const todo=new Map();
+  A.forEach(a=>(a.pos||[]).forEach(x=>{
+    const t=x.instrumentType,u=x.instrumentUid;
+    if(u&&(t==='share'||t==='bond')&&!ST.inf[u]&&!TRIED[u]){TRIED[u]=1;todo.set(u,t)}
+  }));
+  const list=[...todo.entries()];let i=0,n=0;
+  const work=async()=>{while(i<list.length){const [u,t]=list[i++];
+    try{
+      if(t==='bond'){const r=await api('InstrumentsService/BondBy',{idType:'INSTRUMENT_ID_TYPE_UID',id:u});ST.inf[u]={m:(r.instrument&&r.instrument.maturityDate)||''}}
+      else{const r=await api('InstrumentsService/GetInstrumentBy',{idType:'INSTRUMENT_ID_TYPE_UID',id:u});ST.inf[u]={cr:(r.instrument&&r.instrument.countryOfRisk)||''}}
+      n++;
+    }catch(e){}
+  }};
+  await Promise.all([work(),work(),work(),work(),work()]);
+  if(n)save();
+  return n;
+}
 /* ---------- Freedom: загрузка отчёта брокера (JSON) ---------- */
 async function loadFR(){FR=null;try{const b=localStorage.getItem('frd');if(b&&PIN)FR=JSON.parse(await unseal(b,PIN))}catch(e){}}
 function cbrRate(){
   return new Promise(res=>{
     const sc=document.createElement('script');let done=false;
     const fin=v=>{if(!done){done=true;sc.remove();res(v)}};
-    window.CBR_XML_Daily_Ru=j=>{const v=j&&j.Valute&&j.Valute.USD&&j.Valute.USD.Value;fin(v?{v,date:String(j.Date).slice(0,10)}:null)};
+    window.CBR_XML_Daily_Ru=j=>{try{FXR={};Object.keys(j.Valute).forEach(k=>{FXR[k]=j.Valute[k].Value/(j.Valute[k].Nominal||1)})}catch(e){}const v=j&&j.Valute&&j.Valute.USD&&j.Valute.USD.Value;fin(v?{v,date:String(j.Date).slice(0,10)}:null)};
     sc.src='https://www.cbr-xml-daily.ru/daily_jsonp.js';sc.onerror=()=>fin(null);
     document.head.appendChild(sc);setTimeout(()=>fin(null),8000);
   });
 }
 async function refreshFR(){
   if(!FR)return;
-  const cb=await cbrRate();
+  const cb=CB||await cbrRate();
   if(cb){FR.rate=cb.v;FR.rateSrc='ЦБ на '+cb.date.split('-').reverse().join('.')}else FR.rateSrc='из отчёта';
   FR.live=0;
   try{
@@ -298,15 +352,17 @@ function openFR(a){
      <div class="kv"><span>Комиссии</span><b class="dn">${s(-F.comm,'usd')}</b></div>
     </div>
     <div class="sub" style="margin-top:8px">Оценка прибыли = стоимость сейчас + выведено − внесено, суммы пересчитаны в доллары по курсу на дату операции. От Snowball может отличаться.</div>
+    <h2>Классы активов</h2>${classCard(classes(a),a.rub)}
     <h2>Цель</h2><div class="card">
      <div class="item">${g?`<div class="top"><b>${usd(a.v)} из ${usd(g)}</b><b>${gp}%</b></div><div class="bar"><b style="width:${gp}%"></b></div><div class="sub" style="margin-top:8px">Осталось ${usd(Math.max(0,g-a.v))}</div>`:'<div class="sub">Сумма цели не задана. Укажите её ниже.</div>'}</div>
      <div class="item"><label class="sub" for="gt">Сумма цели, $</label><input class="in" id="gt" type="number" inputmode="decimal" value="${g||''}" placeholder="Например, 10000"></div>
     </div>
-    <h2>Заметки</h2><textarea class="in" id="nt" rows="5" placeholder="Зачем этот счёт, правила пополнения, планы">${esc(ST['n'+a.id]||'')}</textarea>
     <h2>Состав</h2><div class="card">${F.pos.length?F.pos.map(p=>`<div class="item"><div class="top"><span class="nm">${esc(p.n)}</span><b>${usd(p.val)}</b></div><div class="top sub"><span>${esc(p.t)} · ${nq.format(p.q)} шт.</span><span class="${cls(p.pf)}">${s(p.pf,'usd')}${p.cost?' · '+pc(p.pf/p.cost*100):''}</span></div></div>`).join(''):'<div class="item sub">Позиций нет</div>'}</div>
     <h2>Дивиденды по годам</h2><div class="card">${Object.keys(F.divY).sort().map(y=>`<div class="kv"><span>${y}</span><b class="up">${s(F.divY[y],'usd')}</b></div>`).join('')||'<div class="item sub">Нет данных</div>'}</div>
     <h2>Последние сделки</h2><div class="card">${T.map(t=>`<div class="item"><div class="top"><span class="nm">${t.op==='buy'?'Покупка':'Продажа'} · ${esc(t.n)}</span><b>${usd(t.s)}</b></div><div class="top sub"><span>${dt(t.date)} · ${nq.format(t.q)} шт.</span><span class="${cls(t.pf)}">${t.pf?s(t.pf,'usd'):''}</span></div></div>`).join('')||'<div class="item sub">Нет данных</div>'}</div>
     <button class="btn" id="nw">Загрузить свежий отчёт</button>
+    <h2>Заметки</h2><textarea class="in" id="nt" rows="5" placeholder="Зачем этот счёт, правила пополнения, планы">${esc(ST['n'+a.id]||'')}</textarea>
+
     </div>`;
     $('bk').onclick=()=>{ov.hidden=true;view()};
     $('nw').onclick=()=>$('fi').click();
