@@ -115,7 +115,7 @@ async function load(){
   const acc=((await api('UsersService/GetAccounts',{})).accounts||[]).filter(a=>!a.status||a.status==='ACCOUNT_STATUS_OPEN');
   DATA=await Promise.all(acc.map(async a=>({id:a.id,name:a.name||a.id,p:await api('OperationsService/GetPortfolio',{accountId:a.id,currency:'RUB'})})));
   A=DATA.map(x=>({id:x.id,name:x.name,p:x.p,v:q(x.p.totalAmountPortfolio),d:q(x.p.dailyYield),dp:q(x.p.dailyYieldRelative),ey:q(x.p.expectedYield),pos:x.p.positions||[]}));
-  await loadFR();addFR();
+  await loadFR();await refreshFR();addFR();
   upd=new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
 }
 async function start(){
@@ -171,7 +171,8 @@ function openAcc(i){
   const a=A[i];if(a.fr){openFR(a);return}ov.hidden=false;ov.scrollTop=0;
   const paint=()=>{
     const g=goalOf(a),gp=gpct(a.v,g);
-    const P=[...a.pos].map(p=>{const c=(p.currentPrice&&p.currentPrice.currency)||'rub';return {p,c,val:q(p.quantity)*(q(p.currentPrice)+q(p.currentNkd))}}).sort((x,y)=>y.val-x.val);
+    const ALL=[...a.pos].map(p=>{const c=(p.currentPrice&&p.currentPrice.currency)||'rub';return {p,c,val:q(p.quantity)*(q(p.currentPrice)+q(p.currentNkd))}}).sort((x,y)=>y.val-x.val);
+    const P=ALL.filter(x=>x.p.instrumentType!=='futures'),FU=ALL.filter(x=>x.p.instrumentType==='futures');
     ov.innerHTML=`<div>
     <button class="back" id="bk">‹ Все счета</button>
     <h1>${esc(a.name)}</h1><div class="big" style="font-size:34px">${m(a.v)}</div>
@@ -188,6 +189,7 @@ function openAcc(i){
     </div>
     <h2>Заметки</h2><textarea class="in" id="nt" rows="5" placeholder="Зачем этот счёт, правила пополнения, планы">${esc(ST['n'+a.id]||'')}</textarea>
     <h2>Состав</h2><div class="card">${P.length?P.map(x=>`<div class="item"><div class="top"><span class="nm">${esc(NM[x.p.instrumentUid]||x.p.ticker||x.p.figi||'—')}</span><b>${m(x.val,x.c)}</b></div><div class="top sub"><span>${TYPE[x.p.instrumentType]||''} · ${nq.format(q(x.p.quantity))} шт.</span><span class="${cls(q(x.p.expectedYield))}">${pc(q(x.p.expectedYield))}</span></div></div>`).join(''):'<div class="item sub">Позиций нет</div>'}</div>
+    ${FU.length?`<h2>Фьючерсы</h2><div class="card">${FU.map(x=>`<div class="item"><div class="top"><span class="nm">${esc(NM[x.p.instrumentUid]||x.p.ticker||x.p.figi||'—')}</span><b class="${cls(q(x.p.varMargin))}">${s(q(x.p.varMargin))}</b></div><div class="top sub"><span>${nq.format(q(x.p.quantity))} контр.</span><span>вариационная маржа</span></div></div>`).join('')}</div><div class="sub" style="margin-top:8px">Для фьючерсов показана вариационная маржа в рублях. Стоимость позиции и процент доходности для них не считаются.</div>`:''}
     </div>`;
     $('bk').onclick=()=>{ov.hidden=true;view()};
     $('gt').onchange=e=>{ST['g'+a.id]=+e.target.value||0;save();paint()};
@@ -198,6 +200,46 @@ function openAcc(i){
 }
 /* ---------- Freedom: загрузка отчёта брокера (JSON) ---------- */
 async function loadFR(){FR=null;try{const b=localStorage.getItem('frd');if(b&&PIN)FR=JSON.parse(await unseal(b,PIN))}catch(e){}}
+function cbrRate(){
+  return new Promise(res=>{
+    const sc=document.createElement('script');let done=false;
+    const fin=v=>{if(!done){done=true;sc.remove();res(v)}};
+    window.CBR_XML_Daily_Ru=j=>{const v=j&&j.Valute&&j.Valute.USD&&j.Valute.USD.Value;fin(v?{v,date:String(j.Date).slice(0,10)}:null)};
+    sc.src='https://www.cbr-xml-daily.ru/daily_jsonp.js';sc.onerror=()=>fin(null);
+    document.head.appendChild(sc);setTimeout(()=>fin(null),8000);
+  });
+}
+async function refreshFR(){
+  if(!FR)return;
+  const cb=await cbrRate();
+  if(cb){FR.rate=cb.v;FR.rateSrc='ЦБ на '+cb.date.split('-').reverse().join('.')}else FR.rateSrc='из отчёта';
+  FR.live=0;
+  try{
+    const U=ST.uid||{},T=p=>p.t.split('.')[0].toUpperCase();
+    await Promise.all(FR.pos.map(async p=>{
+      const t=T(p);if(U[t]!==undefined)return;
+      try{
+        const r=await api('InstrumentsService/FindInstrument',{query:t});
+        const c=(r.instruments||[]).filter(i=>String(i.ticker).toUpperCase()===t&&(i.instrumentType==='share'||i.instrumentType==='etf'));
+        U[t]=c.length?c[0].uid:'';
+      }catch(e){}
+    }));
+    ST.uid=U;save();
+    const ids=FR.pos.map(p=>U[T(p)]).filter(Boolean);
+    if(ids.length){
+      const lp=(await api('MarketDataService/GetLastPrices',{instrumentId:ids})).lastPrices||[];
+      const by={};lp.forEach(x=>{by[x.instrumentUid]=x});
+      FR.pos.forEach(p=>{
+        const x=by[U[T(p)]],pr=x?q(x.price):0;
+        if(pr>0&&pr>p.px*.3&&pr<p.px*3){
+          p.px=pr;p.val=p.q*pr;p.pf=p.val-p.cost;FR.live++;
+          FR.upd=new Date(x.time||Date.now()).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+        }
+      });
+      if(FR.live)FR.net=FR.cash+FR.pos.reduce((x,p)=>x+p.val,0);
+    }
+  }catch(e){}
+}
 function addFR(){
   A=A.filter(a=>!a.fr);
   if(FR){
@@ -229,7 +271,7 @@ async function importFR(e){
     if(!d.account_at_end||!d.cash_in_outs)throw new Error('format');
     FR=parseFR(d);
     localStorage.setItem('frd',await seal(JSON.stringify(FR),PIN));
-    addFR();view();
+    await refreshFR();addFR();view();
   }catch(err){alert('Не удалось прочитать отчёт. Нужен JSON-отчёт брокера Freedom.')}
   e.target.value='';
 }
@@ -241,8 +283,9 @@ function openFR(a){
     const T=[...F.tr].sort((x,y)=>y.date<x.date?-1:1).slice(0,15);
     ov.innerHTML=`<div>
     <button class="back" id="bk">‹ Все счета</button>
-    <h1>Freedom · данные отчёта на ${dt(F.asOf)}</h1><div class="big" style="font-size:34px">${usd(F.net)}</div>
-    <div class="sub" style="margin-top:6px">≈ ${m(a.rub)} по курсу ${nf.format(F.rate)} ₽</div>
+    <h1>Freedom · ${F.live?'биржевые цены на '+F.upd:'цены из отчёта на '+dt(F.asOf)}</h1><div class="big" style="font-size:34px">${usd(F.net)}</div>
+    <div class="sub" style="margin-top:6px">≈ ${m(a.rub)} по курсу ${F.rateSrc||'из отчёта'}: ${nf.format(F.rate)} ₽</div>
+    <div class="sub">Деньги и сделки на дату отчёта (${dt(F.asOf)}), цены бумаг обновляются при открытии.</div>
     <div class="sub">${g?`Цель: ${usd(g)} · ${gp}%`:'Цель не задана'}</div>
     <h2>Показатели</h2><div class="card">
      <div class="kv"><span>Свободные деньги</span><b>${usd(F.cash)}</b></div>
