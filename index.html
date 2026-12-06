@@ -120,7 +120,11 @@ async function load(){
   A=DATA.map(x=>({id:x.id,name:x.name,p:x.p,v:q(x.p.totalAmountPortfolio),d:q(x.p.dailyYield),dp:q(x.p.dailyYieldRelative),ey:q(x.p.expectedYield),pos:x.p.positions||[]}));
   await Promise.all(A.map(async a=>{
     try{a.ma=await api('UsersService/GetMarginAttributes',{accountId:a.id})}catch(e){}
-    if(/доллар/i.test(a.name)){try{const r=await api('OperationsService/GetPositions',{accountId:a.id});const sr=L=>(L||[]).filter(x=>x.currency==='rub').reduce((x,y)=>x+q(y),0);a.fp={free:sr(r.money),blocked:sr(r.blocked)}}catch(e){}}
+    if((a.p.positions||[]).some(x=>x.instrumentType==='futures')){
+      const sr=L=>(L||[]).filter(x=>x.currency==='rub').reduce((x,y)=>x+q(y),0);a.fs={};
+      try{const r=await api('OperationsService/GetPositions',{accountId:a.id});a.fs.money=sr(r.money);a.fs.blocked=sr(r.blocked)}catch(e){}
+      try{const r=await api('OperationsService/GetWithdrawLimits',{accountId:a.id});a.fs.wm=sr(r.money);a.fs.wb=sr(r.blocked);a.fs.wg=sr(r.blockedGuarantee)}catch(e){}
+    }
   }));
   CB=await cbrRate();await loadFR();await refreshFR();addFR();
   upd=new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
@@ -151,8 +155,7 @@ function view(){
   <div class="sub" style="margin-top:6px">Цель: ${m(goal)} · ${gpct(tv,goal)}%</div>
   <div class="meta">
    <div><span>За день</span><b class="${cls(td)}">${s(td)} · ${pc(tdp)}</b></div>
-   ${A.filter(a=>a.ma).map(a=>`<div><span>Достаточность капитала · ${esc(a.name)}</span><b class="${q(a.ma.amountOfMissingFunds)>0?'dn':''}">${nf.format(q(a.ma.fundsSufficiencyLevel))}</b></div>`).join('')||'<div><span>Достаточность капитала</span><b class="mute">—</b></div>'}
-   <div><span>Рубли на счёте «Доллары»</span><b>${(()=>{const d=A.find(a=>a.fp);return d?m(d.fp.free)+(d.fp.blocked?' · заблок. '+m(d.fp.blocked):''):'—'})()}</b></div>
+   ${A.filter(a=>a.fs&&a.fs.money!==undefined).map((a,_,L)=>`<div><span>Достаточность фьючерса${L.length>1?' · '+esc(a.name):''}</span><b class="${a.fs.money<0?'dn':''}">${m(a.fs.money)}</b></div>`).join('')||'<div><span>Достаточность фьючерса</span><b class="mute">—</b></div>'}
    <div><span>Обновлено</span><b>${upd}</b></div>
   </div>
   <h2>Счета</h2>
@@ -179,8 +182,7 @@ async function loadNames(a){
 }
 /* ---------- классы активов ---------- */
 const SHORT_Y=3; // облигации до 3 лет до погашения считаются короткими
-let TRIED={},FM={},EX={},REPAINT=null;
-const goOf=x=>FM[x.instrumentUid]?(q(x.quantity)>=0?FM[x.instrumentUid].b:FM[x.instrumentUid].s)*Math.abs(q(x.quantityLots)||q(x.quantity)):0;
+let TRIED={},EX={},REPAINT=null;
 const nameOf=x=>NM[x.instrumentUid]||((ST.inf||{})[x.instrumentUid]||{}).n||x.ticker||x.figi||'—';
 function classItems(a){
   const out=[];
@@ -189,11 +191,11 @@ function classItems(a){
     if(FR.cash>0)out.push({k:'cur',n:'Доллары (свободные деньги)',acc:a.name,v:FR.cash*FR.rate});
     return out;
   }
-  const I=ST.inf||{};
+  const I=ST.inf||{},fu=[];
   a.pos.forEach(x=>{
     const t=x.instrumentType,i=I[x.instrumentUid]||{},cur=String((x.currentPrice&&x.currentPrice.currency)||'rub').toLowerCase();
     const n=nameOf(x);
-    if(t==='futures'){out.push({k:'fut',n,acc:a.name,v:0,go:goOf(x),vm:q(x.varMargin),qty:q(x.quantity)});return}
+    if(t==='futures'){fu.push({x,n});return}
     const pr=(t==='currency'&&/^RUB/i.test(x.ticker||''))?1:q(x.currentPrice);
     const v=q(x.quantity)*(pr+q(x.currentNkd))*(cur==='rub'?1:(FXR[cur.toUpperCase()]||FXR.USD||80));
     let k='oth';
@@ -203,6 +205,8 @@ function classItems(a){
     else if(t==='currency')k='cur';
     out.push({k,n,acc:a.name,v});
   });
+  const ft=q(a.p.totalAmountFutures),W=fu.reduce((z,f)=>z+Math.abs(q(f.x.quantity))*q(f.x.currentPrice),0);
+  fu.forEach(f=>{const w=Math.abs(q(f.x.quantity))*q(f.x.currentPrice);out.push({k:'fut',n:f.n,acc:a.name,v:0,qty:q(f.x.quantity),px:q(f.x.currentPrice),fv:W>0?ft*w/W:ft/fu.length})});
   return out;
 }
 function itemsOf(a){
@@ -234,9 +238,9 @@ function classCard(items,base,sc,showAcc){
   if(sum(['res'])>base*.01)h+=row('Не распределено',['res']);
   const F=items.filter(i=>i.k==='fut');
   if(F.length){
-    const go=F.reduce((x,i)=>x+i.go,0),vm=F.reduce((x,i)=>x+i.vm,0),key=sc+':fut',open=EX[key];
-    const list=open?mem(F,i=>`<div class="mem"><span>${esc(i.n)}${showAcc?' · '+esc(i.acc):''} · ${nq.format(i.qty)} контр.</span><span>${i.go?'ГО '+m(i.go):'вар. маржа '+s(i.vm)}</span></div>`):'';
-    h+=`<div class="item xr" data-x="${key}"><div class="top"><span>${open?'▾':'▸'} Фьючерсы</span><b>${go?'ГО '+m(go):s(vm)}</b></div><div class="top sub"><span>${go?'гарантийное обеспечение под позиции':'вариационная маржа'}, в доли не входит</span><span></span></div>${list}</div>`;
+    const tot=F.reduce((x,i)=>x+i.fv,0),key=sc+':fut',open=EX[key]===undefined?true:EX[key];
+    const list=open?F.map(i=>`<div class="mem"><span>${esc(i.n)}${showAcc?' · '+esc(i.acc):''}<br>${nq.format(i.qty)} шт · ${nq.format(i.px)} пт</span><span>${m(i.fv)}</span></div>`).join(''):'';
+    h+=`<div class="item xr" data-x="${key}"><div class="top"><span>${open?'▾':'▸'} Фьючерсы</span><b>${m(tot)}</b></div><div class="top sub"><span>общая стоимость, в доли портфеля не входит</span><span></span></div>${list}</div>`;
   }
   return `<div class="card">${h||'<div class="item sub">Нет данных</div>'}</div>`;
 }
@@ -246,7 +250,7 @@ async function enrich(){
   A.forEach(a=>(a.pos||[]).forEach(x=>{
     const t=x.instrumentType,u=x.instrumentUid;
     if(!u||t==='currency')return;
-    const need=t==='futures'?!FM[u]:(!ST.inf[u]||ST.inf[u].n===undefined);
+    const need=!ST.inf[u]||ST.inf[u].n===undefined;
     if(need&&!TRIED[u]){TRIED[u]=1;todo.set(u,t)}
   }));
   const list=[...todo.entries()];let i=0,n=0;
@@ -256,7 +260,7 @@ async function enrich(){
       else{
         const r=(await api('InstrumentsService/GetInstrumentBy',{idType:'INSTRUMENT_ID_TYPE_UID',id:u})).instrument||{};
         ST.inf[u]={n:r.name||'',cr:r.countryOfRisk||''};
-        if(t==='futures'){const g=await api('InstrumentsService/GetFuturesMargin',{instrumentId:u});FM[u]={b:q(g.initialMarginOnBuy),s:q(g.initialMarginOnSell)}}
+        
       }
       n++;
     }catch(e){}
@@ -271,7 +275,7 @@ function openAcc(i){
   const paint=()=>{
     const g=goalOf(a),gp=gpct(a.v,g),ma=a.ma;
     const ALL=[...a.pos].map(p=>{const c=(p.currentPrice&&p.currentPrice.currency)||'rub';return {p,c,val:q(p.quantity)*(q(p.currentPrice)+q(p.currentNkd))}}).sort((x,y)=>y.val-x.val);
-    const P=ALL.filter(x=>x.p.instrumentType!=='futures'),FU=ALL.filter(x=>x.p.instrumentType==='futures');
+    const P=ALL.filter(x=>x.p.instrumentType!=='futures'),FUI=classItems(a).filter(i=>i.k==='fut');
     ov.innerHTML=`<div>
     <button class="back" id="bk">‹ Все счета</button>
     <h1>${esc(a.name)}</h1><div class="big" style="font-size:34px">${m(a.v)}</div>
@@ -283,11 +287,11 @@ function openAcc(i){
      <div class="kv"><span>С начала года</span><b class="mute">—</b></div>
      ${ma?`<div class="kv"><span>Достаточность капитала</span><b>${nf.format(q(ma.fundsSufficiencyLevel))}</b></div>`:''}
      ${ma&&q(ma.amountOfMissingFunds)>0?`<div class="kv"><span>Не хватает средств</span><b class="dn">${m(q(ma.amountOfMissingFunds))}</b></div>`:''}
-     ${a.fp?`<div class="kv"><span>Свободные рубли</span><b>${m(a.fp.free)}</b></div><div class="kv"><span>Заблокировано рублей</span><b>${m(a.fp.blocked)}</b></div>`:''}
+     ${a.fs?[['Рубли на счёте',a.fs.money],['Заблокировано рублей',a.fs.blocked],['Доступно для вывода',a.fs.wm],['Заблокировано под обеспечение',a.fs.wg],['Ликвидный портфель',ma&&q(ma.liquidPortfolio)],['Начальная маржа',ma&&q(ma.startingMargin)],['Минимальная маржа',ma&&q(ma.minimalMargin)]].filter(r=>r[1]!==undefined&&r[1]!==null&&r[1]!==false).map(r=>`<div class="kv"><span>${r[0]}</span><b class="${r[1]<0?'dn':''}">${m(r[1])}</b></div>`).join(''):''}
     </div>
     <h2>Классы активов</h2>${classCard(itemsOf(a),a.v,'a'+a.id,false)}
     <h2>Состав</h2><div class="card">${P.length?P.map(x=>`<div class="item"><div class="top"><span class="nm">${esc(nameOf(x.p))}</span><b>${m(x.val,x.c)}</b></div><div class="top sub"><span>${TYPE[x.p.instrumentType]||''} · ${nq.format(q(x.p.quantity))} шт.</span><span class="${cls(q(x.p.expectedYield))}">${pc(q(x.p.expectedYield))}</span></div></div>`).join(''):'<div class="item sub">Позиций нет</div>'}</div>
-    ${FU.length?`<h2>Фьючерсы</h2><div class="card">${FU.map(x=>{const go=goOf(x.p);return `<div class="item"><div class="top"><span class="nm">${esc(nameOf(x.p))}</span><b>${go?'ГО '+m(go):'ГО загружается…'}</b></div><div class="top sub"><span>${nq.format(q(x.p.quantity))} контр.</span><span class="${cls(q(x.p.varMargin))}">вар. маржа ${s(q(x.p.varMargin))}</span></div></div>`}).join('')}</div><div class="sub" style="margin-top:8px">ГО — гарантийное обеспечение: сумма, которую биржа требует держать на счёте под позицию. Стоимость позиции и процент доходности для фьючерсов не считаются.</div>`:''}
+    ${FUI.length?`<h2>Фьючерсы</h2><div class="card">${FUI.map(i=>`<div class="item"><div class="top"><span class="nm">${esc(i.n)}</span><b>${m(i.fv)}</b></div><div class="top sub"><span>${nq.format(i.qty)} шт · цена ${nq.format(i.px)} пт</span><span></span></div></div>`).join('')}</div><div class="sub" style="margin-top:8px">Стоимость фьючерсов не входит в доли портфеля и классы активов.</div>`:''}
     <h2>Цель</h2><div class="card">
      <div class="item">${g?`<div class="top"><b>${m(a.v)} из ${m(g)}</b><b>${gp}%</b></div><div class="bar"><b style="width:${gp}%"></b></div><div class="sub" style="margin-top:8px">Осталось ${m(Math.max(0,g-a.v))}</div>`:'<div class="sub">Сумма цели не задана. Укажите её ниже.</div>'}</div>
      <div class="item"><label class="sub" for="gt">Сумма цели, ₽ (по умолчанию берётся из названия счёта)</label><input class="in" id="gt" type="number" inputmode="decimal" value="${g||''}" placeholder="Например, 1000000"></div>
