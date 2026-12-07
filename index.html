@@ -189,7 +189,7 @@ async function loadNames(a){
 }
 /* ---------- классы активов ---------- */
 const SHORT_Y=3; // облигации до 3 лет до погашения считаются короткими
-let TRIED={},EX={},REPAINT=null;
+let TRIED={},EX={},REPAINT=null,FM={};
 const nameOf=x=>NM[x.instrumentUid]||((ST.inf||{})[x.instrumentUid]||{}).n||x.ticker||x.figi||'—';
 function classItems(a){
   const out=[];
@@ -257,7 +257,7 @@ async function enrich(){
   A.forEach(a=>(a.pos||[]).forEach(x=>{
     const t=x.instrumentType,u=x.instrumentUid;
     if(!u||t==='currency')return;
-    const need=!ST.inf[u]||ST.inf[u].v!==2||ST.inf[u].bf===undefined||(t==='bond'&&ST.inf[u].nc===undefined);
+    const need=!ST.inf[u]||ST.inf[u].v!==2||ST.inf[u].bf===undefined||(t==='bond'&&ST.inf[u].nc===undefined)||(t==='futures'&&!FM[u]);
     if(need&&!TRIED[u]){TRIED[u]=1;todo.set(u,t)}
   }));
   const list=[...todo.entries()];let i=0,n=0;
@@ -267,6 +267,7 @@ async function enrich(){
       else{
         const r=(await api('InstrumentsService/GetInstrumentBy',{idType:'INSTRUMENT_ID_TYPE_UID',id:u})).instrument||{};
         ST.inf[u]={v:2,n:r.name||'',cr:r.countryOfRisk||'',crn:r.countryOfRiskName||'',sec:r.sector||'',bf:r.blockedTcaFlag?1:0};
+        if(t==='futures'){const g=await api('InstrumentsService/GetFuturesMargin',{instrumentId:u});FM[u]={b:q(g.initialMarginOnBuy),s:q(g.initialMarginOnSell)}}
         
       }
       n++;
@@ -527,7 +528,8 @@ function holdings(a){
       cr=CRCUR[code]||'';
     }
     if(t==='bond'&&((i.nc&&i.nc.toUpperCase()!=='RUB')||USD_BONDS.includes(String(x.ticker||''))))code=(i.nc&&i.nc.toUpperCase()!=='RUB'?i.nc:'USD').toUpperCase();
-    out.push({n,tk:x.ticker||'',u:x.instrumentUid,acc:a.name,v,blk:x.blocked===true||!!i.bf,t,cur:code,cr,crn:i.crn||'',sec:i.sec||'',known:!!i.v});
+    const why=/заблокиров/i.test(a.name)&&t!=='currency'?'на счёте «'+a.name+'»':(x.blocked===true||i.bf)?'заблокирована брокером или биржей':((t==='share'||t==='etf')&&((i.cr&&i.cr!=='RU')||(!i.cr&&code!=='RUB')))?'иностранная бумага, риск ограничений':'';
+    out.push({n,tk:x.ticker||'',u:x.instrumentUid,acc:a.name,v,blk:!!why,why,t,cur:code,cr,crn:i.crn||'',sec:i.sec||'',known:!!i.v});
   });
   return out;
 }
@@ -538,7 +540,15 @@ function dimKey(dim,h){
   if(dim==='reg')return c?(REGION[c]||'Прочее'):'Не определено';
   return sectorOf(h);
 }
-const goItems=L=>L.filter(a=>a.fs).map(a=>({acc:a.name,v:(a.fs.wg>0?a.fs.wg:(a.fs.blocked||0))})).filter(g=>g.v>0);
+const goFut=a=>(a.pos||[]).filter(x=>x.instrumentType==='futures').reduce((z,x)=>{const g=FM[x.instrumentUid];return z+(g?(q(x.quantity)>=0?g.b:g.s)*Math.abs(q(x.quantityLots)||q(x.quantity)):0)},0);
+const goItems=L=>L.filter(a=>!a.fr&&(a.pos||[]).some(x=>x.instrumentType==='futures')).map(a=>{
+  const f=a.fs||{},c=goFut(a),sm=a.ma?q(a.ma.startingMargin):0;
+  if(c>0)return {acc:a.name,v:c,src:'ГО на контракт × число контрактов'};
+  if(f.wg>0)return {acc:a.name,v:f.wg,src:'заблокировано под обеспечение (данные брокера)'};
+  if(sm>0)return {acc:a.name,v:sm,src:'начальная маржа (данные брокера)'};
+  if(f.blocked>0)return {acc:a.name,v:f.blocked,src:'заблокированные рубли (данные брокера)'};
+  return {acc:a.name,v:0,src:''};
+}).filter(g=>g.v>0);
 function structCard(items,sc,showAcc,fut,goL){
   const dim=DIMS[sc]||'cur',base=items.reduce((x,i)=>x+i.v,0),G={};
   items.forEach(i=>{const k=dimKey(dim,i);(G[k]=G[k]||[]).push(i)});
@@ -546,13 +556,13 @@ function structCard(items,sc,showAcc,fut,goL){
   const tabs=`<div class="seg">${[['cur','Валюта'],['cnt','Страны'],['reg','Регионы'],['sec','Сектора'],['lim','Ограничения']].map(x=>`<button data-d="${sc}|${x[0]}" aria-pressed="${dim===x[0]}">${x[1]}</button>`).join('')}</div>`;
   if(dim==='lim'){
     const blk=items.filter(i=>i.blk),bV=blk.reduce((x,i)=>x+i.v,0),goV=(goL||[]).reduce((x,g)=>x+g.v,0),liq=base-bV-goV;
-    const R=[['Ликвидная часть',liq,[]],['Заблокировано биржей (санкции, ограничения)',bV,(showAcc?mergeItems(blk):blk).map(i=>({n:i.n,v:i.v})).sort((x,y)=>y.v-x.v)],['Заблокировано под фьючерсы (ГО)',goV,(goL||[]).map(g=>({n:'Счёт «'+g.acc+'»',v:g.v}))]];
+    const R=[['Ликвидная часть',liq,[]],['Заблокировано и с риском ограничений',bV,(showAcc?mergeItems(blk):blk).map(i=>({n:i.n+(i.why?' · '+i.why:''),v:i.v})).sort((x,y)=>y.v-x.v)],['Под фьючерсы (ГО)',goV,(goL||[]).map(g=>({n:'Счёт «'+g.acc+'»'+(g.src?' · '+g.src:''),v:g.v}))]];
     const body2=R.map(r=>{
       const p=base?r[1]/base*100:0,key=sc+':dlim:'+r[0],open=EX[key]&&r[2].length;
       const list=open?r[2].map(i=>`<div class="mem"><span>${esc(i.n)}</span><span>${m(i.v)} · ${nf.format(base?i.v/base*100:0)}%</span></div>`).join(''):'';
       return `<div class="item${r[2].length?' xr':''}"${r[2].length?` data-x="${esc(key)}"`:''}><div class="top"><span>${r[2].length?(open?'▾':'▸')+' ':''}${r[0]}</span><b>${m(r[1])}</b></div><div class="top sub"><span>${nf.format(p)}%</span><span></span></div><div class="bar"><b style="width:${Math.max(Math.min(p,100),.5)}%"></b></div>${list}</div>`;
     }).join('');
-    return `${tabs}<div class="card">${body2}</div><div class="sub" style="margin-top:8px">Заблокировано биржей — бумаги, которые брокер не может продать из-за санкций и ограничений (по данным брокера). Под фьючерсы — деньги, которые биржа удерживает как гарантийное обеспечение. Ликвидная часть — всё остальное.</div>`;
+    return `${tabs}<div class="card">${body2}</div><div class="sub" style="margin-top:8px">Заблокировано и с риском ограничений — все бумаги счёта «Заблокированное», бумаги, заблокированные брокером или биржей, и иностранные бумаги, которые могут оказаться недоступными. Под фьючерсы — гарантийное обеспечение (ГО), которое биржа удерживает по открытым позициям. Ликвидная часть — всё остальное.</div>`;
   }
   const body=rows.map(r=>{
     const p=base?r.v/base*100:0,key=sc+':d'+dim+':'+r.k,open=EX[key];
