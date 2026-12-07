@@ -166,6 +166,7 @@ function view(){
   <div class="card">${A.map((a,i)=>`<button class="row" data-k="${i}"><span class="l"><span class="nm" style="display:block">${esc(a.name)}</span></span><span class="r"><b>${m(a.v,a.c||'rub')}</b><br>${pv(a)}</span></button>`).join('')}</div>
   <h2>Классы активов</h2>
   ${classCard(ALLI,tv,'m',true)}
+  <h2>Структура капитала</h2>${structCard(A.flatMap(holdings),'m',true)}
   <h2>Разбор прибыли</h2>${profitCard()}
   ${payoutsMain()}
   <button class="btn" id="fb" style="background:var(--card);color:var(--ink);border:1px solid var(--line)">Загрузить отчёт Freedom (JSON)</button><input type="file" id="fi" accept=".json,application/json" hidden>
@@ -176,6 +177,7 @@ function view(){
 }
 document.addEventListener('click',e=>{
   const p=e.target.closest('[data-p]');if(p){per=p.dataset.p;view();return}
+  const d=e.target.closest('[data-d]');if(d){const z=d.dataset.d.split('|');DIMS[z[0]]=z[1];if(ov.hidden)view();else if(REPAINT)REPAINT();return}
   const x=e.target.closest('[data-x]');if(x){EX[x.dataset.x]=!EX[x.dataset.x];if(ov.hidden)view();else if(REPAINT)REPAINT();return}
   const k=e.target.closest('[data-k]');if(k)openAcc(+k.dataset.k);
 });
@@ -255,16 +257,16 @@ async function enrich(){
   A.forEach(a=>(a.pos||[]).forEach(x=>{
     const t=x.instrumentType,u=x.instrumentUid;
     if(!u||t==='currency')return;
-    const need=!ST.inf[u]||ST.inf[u].n===undefined;
+    const need=!ST.inf[u]||ST.inf[u].v!==2;
     if(need&&!TRIED[u]){TRIED[u]=1;todo.set(u,t)}
   }));
   const list=[...todo.entries()];let i=0,n=0;
   const work=async()=>{while(i<list.length){const [u,t]=list[i++];
     try{
-      if(t==='bond'){const r=(await api('InstrumentsService/BondBy',{idType:'INSTRUMENT_ID_TYPE_UID',id:u})).instrument||{};ST.inf[u]={n:r.name||'',m:r.maturityDate||''}}
+      if(t==='bond'){const r=(await api('InstrumentsService/BondBy',{idType:'INSTRUMENT_ID_TYPE_UID',id:u})).instrument||{};ST.inf[u]={v:2,n:r.name||'',m:r.maturityDate||'',cr:r.countryOfRisk||'',crn:r.countryOfRiskName||'',sec:r.sector||''}}
       else{
         const r=(await api('InstrumentsService/GetInstrumentBy',{idType:'INSTRUMENT_ID_TYPE_UID',id:u})).instrument||{};
-        ST.inf[u]={n:r.name||'',cr:r.countryOfRisk||''};
+        ST.inf[u]={v:2,n:r.name||'',cr:r.countryOfRisk||'',crn:r.countryOfRiskName||'',sec:r.sector||''};
         
       }
       n++;
@@ -297,6 +299,7 @@ function openAcc(i){
     <h2>Прибыль и операции</h2>${opsCard(a)}
     ${payoutsAcc(a)}
     <h2>Классы активов</h2>${classCard(itemsOf(a),a.v,'a'+a.id,false)}
+    <h2>Структура</h2>${structCard(holdings(a),'a'+a.id,false)}
     <h2>Состав</h2><div class="card">${P.length?P.map(x=>`<div class="item"><div class="top"><span class="nm">${esc(nameOf(x.p))}</span><b>${m(x.val,x.c)}</b></div><div class="top sub"><span>${TYPE[x.p.instrumentType]||''} · ${nq.format(q(x.p.quantity))} шт.</span>${yieldHtml(x)}</div></div>`).join(''):'<div class="item sub">Позиций нет</div>'}</div>
     ${FUI.length?`<h2>Фьючерсы</h2><div class="card">${FUI.map(i=>`<div class="item"><div class="top"><span class="nm">${esc(i.n)}</span><b>${m(i.fv)}</b></div><div class="top sub"><span>${nq.format(i.qty)} шт · цена ${nq.format(i.px)} пт</span><span></span></div></div>`).join('')}</div><div class="sub" style="margin-top:8px">Стоимость фьючерсов не входит в доли портфеля и классы активов.</div>`:''}
     <h2>Цель</h2><div class="card">
@@ -459,6 +462,58 @@ function passCell(tv){
 }
 const posYield=a=>{let ab=0,base=0;a.pos.forEach(x=>{if(x.instrumentType==='futures')return;const f=fxOf(x.currentPrice&&x.currentPrice.currency),v=q(x.quantity)*(q(x.currentPrice)+q(x.currentNkd))*f,y=q(x.expectedYield)*f;ab+=y;base+=v-y});return {ab,pct:base>0?ab/base*100:0}};
 const yieldHtml=x=>{const y=q(x.p.expectedYield),b=x.val-y;return `<span class="${cls(y)}">${s(y,x.c)}${b>0?' · '+pc(y/b*100):''}</span>`};
+/* ---------- структура: валюта, страны, регионы, сектора ---------- */
+const DIMS={};
+const CRCUR={RUB:'RU',USD:'US',EUR:'EU',CNY:'CN',HKD:'HK'};
+const COUNTRY={RU:'Россия',US:'США',CN:'Китай',HK:'Гонконг',DE:'Германия',GB:'Великобритания',IE:'Ирландия',NL:'Нидерланды',CY:'Кипр',KZ:'Казахстан',BY:'Беларусь',TR:'Турция',IN:'Индия',JP:'Япония',KR:'Южная Корея',CH:'Швейцария',FR:'Франция',LU:'Люксембург',CA:'Канада',BR:'Бразилия',AE:'ОАЭ',EU:'Еврозона',TW:'Тайвань',SG:'Сингапур'};
+const REGION={RU:'Россия',BY:'СНГ',KZ:'СНГ',AM:'СНГ',AZ:'СНГ',UZ:'СНГ',US:'Северная Америка',CA:'Северная Америка',DE:'Европа',GB:'Европа',IE:'Европа',NL:'Европа',FR:'Европа',CH:'Европа',LU:'Европа',CY:'Европа',IT:'Европа',ES:'Европа',SE:'Европа',NO:'Европа',AT:'Европа',BE:'Европа',DK:'Европа',FI:'Европа',PL:'Европа',EU:'Европа',CN:'Азия и Ближний Восток',HK:'Азия и Ближний Восток',JP:'Азия и Ближний Восток',KR:'Азия и Ближний Восток',IN:'Азия и Ближний Восток',TW:'Азия и Ближний Восток',SG:'Азия и Ближний Восток',TR:'Азия и Ближний Восток',AE:'Азия и Ближний Восток',SA:'Азия и Ближний Восток',BR:'Латинская Америка',MX:'Латинская Америка',AR:'Латинская Америка',CL:'Латинская Америка'};
+const SECT={it:'Информационные технологии',telecom:'Телекоммуникации',financial:'Финансы',health_care:'Здравоохранение',consumer:'Потребительский сектор',materials:'Материалы',real_estate:'Недвижимость',energy:'Энергетика',utilities:'Коммунальные услуги',industrials:'Промышленность',ecomaterials:'Экоматериалы',electricity:'Электроэнергетика',government:'Государственный',municipal:'Муниципальный',other:'Прочее',green_buildings:'Зелёное строительство'};
+const FRSEC={MSFT:'it',NVDA:'it',AAPL:'it',AMD:'it',INTC:'it',ORCL:'it',GOOGL:'telecom',GOOG:'telecom',META:'telecom',NFLX:'telecom',AMZN:'consumer',TSLA:'consumer',KO:'consumer',JNJ:'health_care',LLY:'health_care',JPM:'financial',V:'financial',XOM:'energy'};
+function holdings(a){
+  const out=[];
+  if(a.fr){
+    FR.pos.forEach(p=>out.push({n:p.n,acc:a.name,v:p.val*FR.rate,t:p.k===7?'etf':'share',cur:'USD',cr:'US',sec:FRSEC[String(p.t).split('.')[0]]||'',known:p.k===7||!!FRSEC[String(p.t).split('.')[0]]}));
+    if(FR.cash>0)out.push({n:'Доллары (свободные деньги)',acc:a.name,v:FR.cash*FR.rate,t:'currency',cur:'USD',cr:'US',sec:'',known:true});
+    return out;
+  }
+  const I=ST.inf||{};
+  a.pos.forEach(x=>{
+    const t=x.instrumentType;if(t==='futures')return;
+    const i=I[x.instrumentUid]||{},cur=String((x.currentPrice&&x.currentPrice.currency)||'rub').toLowerCase(),n=nameOf(x);
+    const pr=(t==='currency'&&/^RUB/i.test(x.ticker||''))?1:q(x.currentPrice);
+    const v=q(x.quantity)*(pr+q(x.currentNkd))*fxOf(cur);
+    let code=cur.toUpperCase(),cr=i.cr||'';
+    if(t==='currency'){
+      const mm=/^(USD|EUR|CNY|HKD|GBP|TRY|KZT|JPY|CHF)/i.exec(x.ticker||'');
+      code=mm?mm[1].toUpperCase():/долл/i.test(n)?'USD':/евро/i.test(n)?'EUR':/юан/i.test(n)?'CNY':'RUB';
+      cr=CRCUR[code]||'';
+    }
+    out.push({n,acc:a.name,v,t,cur:code,cr,crn:i.crn||'',sec:i.sec||'',known:!!i.v});
+  });
+  return out;
+}
+function dimKey(dim,h){
+  const c=h.cr||(h.cur==='RUB'?'RU':'');
+  if(dim==='cur')return h.cur||'Не определено';
+  if(dim==='cnt')return c?(COUNTRY[c]||h.crn||c):'Не определено';
+  if(dim==='reg')return c?(REGION[c]||'Прочее'):'Не определено';
+  if(h.t==='bond')return 'Облигации';
+  if(h.t==='etf')return 'Фонды';
+  if(h.t==='currency')return 'Валюта';
+  return SECT[h.sec]||(h.known?'Прочее':'Не определено');
+}
+function structCard(items,sc,showAcc){
+  const dim=DIMS[sc]||'cur',base=items.reduce((x,i)=>x+i.v,0),G={};
+  items.forEach(i=>{const k=dimKey(dim,i);(G[k]=G[k]||[]).push(i)});
+  const rows=Object.keys(G).map(k=>({k,v:G[k].reduce((x,i)=>x+i.v,0),l:G[k]})).sort((x,y)=>y.v-x.v);
+  const tabs=`<div class="seg">${[['cur','Валюта'],['cnt','Страны'],['reg','Регионы'],['sec','Сектора']].map(x=>`<button data-d="${sc}|${x[0]}" aria-pressed="${dim===x[0]}">${x[1]}</button>`).join('')}</div>`;
+  const body=rows.map(r=>{
+    const p=base?r.v/base*100:0,key=sc+':d'+dim+':'+r.k,open=EX[key];
+    const list=open?r.l.sort((x,y)=>y.v-x.v).map(i=>`<div class="mem"><span>${esc(i.n)}${showAcc?' · '+esc(i.acc):''}</span><span>${m(i.v)} · ${nf.format(base?i.v/base*100:0)}%</span></div>`).join(''):'';
+    return `<div class="item xr" data-x="${esc(key)}"><div class="top"><span>${open?'▾':'▸'} ${esc(r.k)}</span><b>${m(r.v)}</b></div><div class="top sub"><span>${nf.format(p)}%</span><span></span></div><div class="bar"><b style="width:${Math.max(Math.min(p,100),.5)}%"></b></div>${list}</div>`;
+  }).join('');
+  return `${tabs}<div class="card">${body||'<div class="item sub">Нет данных</div>'}</div><div class="sub" style="margin-top:8px">Страна и сектор берутся у брокера. Фонды считаются одной позицией, без разбора по составу. «Не определено» — брокер не дал данных.</div>`;
+}
 /* ---------- Freedom: загрузка отчёта брокера (JSON) ---------- */
 async function loadFR(){FR=null;try{const b=localStorage.getItem('frd');if(b&&PIN)FR=JSON.parse(await unseal(b,PIN))}catch(e){}}
 function cbrRate(){
@@ -559,6 +614,7 @@ function openFR(a){
     </div>
     <div class="sub" style="margin-top:8px">Оценка прибыли = стоимость сейчас + выведено − внесено, суммы пересчитаны в доллары по курсу на дату операции. От Snowball может отличаться.</div>
     <h2>Классы активов</h2>${classCard(itemsOf(a),a.rub,'a'+a.id,false)}
+    <h2>Структура</h2>${structCard(holdings(a),'a'+a.id,false)}
     <h2>Состав</h2><div class="card">${F.pos.length?F.pos.map(p=>`<div class="item"><div class="top"><span class="nm">${esc(p.n)}</span><b>${usd(p.val)}</b></div><div class="top sub"><span>${esc(p.t)} · ${nq.format(p.q)} шт.</span><span class="${cls(p.pf)}">${s(p.pf,'usd')}${p.cost?' · '+pc(p.pf/p.cost*100):''}</span></div></div>`).join(''):'<div class="item sub">Позиций нет</div>'}</div>
     <h2>Дивиденды по годам</h2><div class="card">${Object.keys(F.divY).sort().map(y=>`<div class="kv"><span>${y}</span><b class="up">${s(F.divY[y],'usd')}</b></div>`).join('')||'<div class="item sub">Нет данных</div>'}</div>
     <h2>Последние сделки</h2><div class="card">${T.map(t=>`<div class="item"><div class="top"><span class="nm">${t.op==='buy'?'Покупка':'Продажа'} · ${esc(t.n)}</span><b>${usd(t.s)}</b></div><div class="top sub"><span>${dt(t.date)} · ${nq.format(t.q)} шт.</span><span class="${cls(t.pf)}">${t.pf?s(t.pf,'usd'):''}</span></div></div>`).join('')||'<div class="item sub">Нет данных</div>'}</div>
