@@ -477,10 +477,40 @@ const COUNTRY={RU:'Россия',US:'США',CN:'Китай',HK:'Гонконг'
 const REGION={RU:'Россия',BY:'СНГ',KZ:'СНГ',AM:'СНГ',AZ:'СНГ',UZ:'СНГ',US:'Северная Америка',CA:'Северная Америка',DE:'Европа',GB:'Европа',IE:'Европа',NL:'Европа',FR:'Европа',CH:'Европа',LU:'Европа',CY:'Европа',IT:'Европа',ES:'Европа',SE:'Европа',NO:'Европа',AT:'Европа',BE:'Европа',DK:'Европа',FI:'Европа',PL:'Европа',EU:'Европа',CN:'Азия и Ближний Восток',HK:'Азия и Ближний Восток',JP:'Азия и Ближний Восток',KR:'Азия и Ближний Восток',IN:'Азия и Ближний Восток',TW:'Азия и Ближний Восток',SG:'Азия и Ближний Восток',TR:'Азия и Ближний Восток',AE:'Азия и Ближний Восток',SA:'Азия и Ближний Восток',BR:'Латинская Америка',MX:'Латинская Америка',AR:'Латинская Америка',CL:'Латинская Америка'};
 const SECT={it:'Информационные технологии',telecom:'Телекоммуникации',financial:'Финансы',health_care:'Здравоохранение',consumer:'Потребительский сектор',materials:'Материалы',real_estate:'Недвижимость',energy:'Энергетика',utilities:'Коммунальные услуги',industrials:'Промышленность',ecomaterials:'Экоматериалы',electricity:'Электроэнергетика',government:'Государственный',municipal:'Муниципальный',other:'Прочее',green_buildings:'Зелёное строительство'};
 const FRSEC={MSFT:'it',NVDA:'it',AAPL:'it',AMD:'it',INTC:'it',ORCL:'it',GOOGL:'telecom',GOOG:'telecom',META:'telecom',NFLX:'telecom',AMZN:'consumer',TSLA:'consumer',KO:'consumer',JNJ:'health_care',LLY:'health_care',JPM:'financial',V:'financial',XOM:'energy'};
+const RX={
+  liq:/ликвидн|LQDT|SBMM|AKMM|TMON|денежн|money market/i,
+  ust:/treasury|казначей|\bTLT\b|\bTMF\b|\bUST\b/i,
+  gold:/gold|золот|\bGLD\b|\bIAU\b|TGLD|SBGD/i,
+  btc:/bitcoin|биткоин|IBIT|GBTC|FBTC|\bBTC\b/i,
+  bondf:/облигац|\bbond|ОФЗ|SBGB|SBRB|TBRU/i,
+  pharma:/pharma|фарм|lilly|pfizer|novo|merck|abbvie|johnson|biotech|биотех|медиц|здравоохр|r-pharm/i,
+  energy:/нефть|газ|\boil\b|energy|энерг|лукойл|роснефть|новатэк|exxon|chevron|транснефть|гидро|интер рао|татнефть|сургут/i,
+  bank:/банк|bank|сбер|втб|тинькофф|т-технологии|t-?bank|jpmorgan|goldman|morgan stanley|citigroup|wells fargo/i
+};
+function sectorOf(h){
+  const s0=(h.n||'')+' '+(h.tk||''),ru=h.cr==='RU'||(!h.cr&&h.cur==='RUB');
+  if(h.t==='currency')return 'Валюта';
+  if(h.t==='etf'){
+    if(RX.liq.test(s0))return 'Фонд ликвидности';
+    if(RX.ust.test(s0))return 'Облигации США';
+    if(RX.gold.test(s0))return 'Золото';
+    if(RX.btc.test(s0))return 'Биткоин';
+    if(RX.bondf.test(s0))return ru?'Облигации России':'Облигации США';
+    return ru?'Фонды России':(h.cr&&h.cr!=='US'?'Фонды прочих стран':'Фонды США');
+  }
+  if(h.t==='bond')return h.cr==='US'?'Облигации США':(ru||!h.cr?'Облигации России':'Облигации прочих стран');
+  if(h.sec==='financial')return RX.bank.test(s0)?'Банки':'Финансы';
+  if(h.sec==='health_care')return 'Фармацевтика';
+  if(h.sec&&h.sec!=='other'&&SECT[h.sec])return SECT[h.sec];
+  if(RX.pharma.test(s0))return 'Фармацевтика';
+  if(RX.bank.test(s0))return 'Банки';
+  if(RX.energy.test(s0))return 'Энергетика';
+  return h.known?'Прочее':'Не определено';
+}
 function holdings(a){
   const out=[];
   if(a.fr){
-    FR.pos.forEach(p=>out.push({n:p.n,acc:a.name,v:p.val*FR.rate,t:p.k===7?'etf':'share',cur:'USD',cr:'US',sec:FRSEC[String(p.t).split('.')[0]]||'',known:p.k===7||!!FRSEC[String(p.t).split('.')[0]]}));
+    FR.pos.forEach(p=>out.push({n:p.n,tk:String(p.t),acc:a.name,v:p.val*FR.rate,t:p.k===7?'etf':'share',cur:'USD',cr:'US',sec:FRSEC[String(p.t).split('.')[0]]||'',known:p.k===7||!!FRSEC[String(p.t).split('.')[0]]}));
     if(FR.cash>0)out.push({n:'Доллары (свободные деньги)',acc:a.name,v:FR.cash*FR.rate,t:'currency',cur:'USD',cr:'US',sec:'',known:true});
     return out;
   }
@@ -497,7 +527,7 @@ function holdings(a){
       cr=CRCUR[code]||'';
     }
     if(t==='bond'&&((i.nc&&i.nc.toUpperCase()!=='RUB')||USD_BONDS.includes(String(x.ticker||''))))code=(i.nc&&i.nc.toUpperCase()!=='RUB'?i.nc:'USD').toUpperCase();
-    out.push({n,u:x.instrumentUid,acc:a.name,v,t,cur:code,cr,crn:i.crn||'',sec:i.sec||'',known:!!i.v});
+    out.push({n,tk:x.ticker||'',u:x.instrumentUid,acc:a.name,v,t,cur:code,cr,crn:i.crn||'',sec:i.sec||'',known:!!i.v});
   });
   return out;
 }
@@ -506,10 +536,7 @@ function dimKey(dim,h){
   if(dim==='cur')return h.cur||'Не определено';
   if(dim==='cnt')return c?(COUNTRY[c]||h.crn||c):'Не определено';
   if(dim==='reg')return c?(REGION[c]||'Прочее'):'Не определено';
-  if(h.t==='bond')return 'Облигации';
-  if(h.t==='etf')return 'Фонды';
-  if(h.t==='currency')return 'Валюта';
-  return SECT[h.sec]||(h.known?'Прочее':'Не определено');
+  return sectorOf(h);
 }
 function structCard(items,sc,showAcc,fut){
   const dim=DIMS[sc]||'cur',base=items.reduce((x,i)=>x+i.v,0),G={};
