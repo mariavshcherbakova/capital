@@ -127,19 +127,19 @@ async function load(){
       try{const r=await api('OperationsService/GetWithdrawLimits',{accountId:a.id});a.fs.wm=sr(r.money);a.fs.wb=sr(r.blocked);a.fs.wg=sr(r.blockedGuarantee)}catch(e){}
     }
   }));
-  CB=await cbrRate();await loadFR();await refreshFR();addFR();attachOps();
+  CB=await cbrRate();await loadFR();await refreshFR();addFR();attachOps();attachHy();
   upd=new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
 }
 async function start(){
   app.innerHTML='<h1>Мой капитал</h1><div class="big" style="font-size:28px">Загружаю…</div>';
-  try{await load();view();enrich().then(n=>{if(n&&ov.hidden&&A.length)view()});loadOps().then(()=>{if(!A.length)return;if(ov.hidden)view();else if(REPAINT)REPAINT()});loadEvents().then(()=>{if(!A.length)return;if(ov.hidden)view();else if(REPAINT)REPAINT()})}catch(e){
+  try{await load();view();enrich().then(n=>{if(n&&ov.hidden&&A.length)view()});loadOps().then(()=>{if(!A.length)return;if(ov.hidden)view();else if(REPAINT)REPAINT();return buildHistory()}).then(()=>{if(!A.length)return;if(ov.hidden)view();else if(REPAINT)REPAINT()});loadEvents().then(()=>{if(!A.length)return;if(ov.hidden)view();else if(REPAINT)REPAINT()})}catch(e){
     app.innerHTML=`<h1>Мой капитал</h1><div class="big" style="font-size:24px">Не удалось загрузить</div><p class="msg dn">${esc(e.message)}</p><button class="btn" id="rt">Повторить</button><button class="lnk" id="lk">Выйти</button>`;
     $('rt').onclick=start;$('lk').onclick=()=>{TOKEN='';lock()};
   }
 }
 const goalOf=a=>ST['g'+a.id]!=null?+ST['g'+a.id]:goalFromName(a.name);
 const gpct=(v,g)=>g?Math.min(100,Math.round(v/g*100)):0;
-const pv=a=>a.fr?(per==='all'?`<span class="${cls(a.pr)} sub">${s(a.pr,'usd')} оценка</span>`:`<span class="mute sub">нет данных</span>`):per==='day'?`<span class="${cls(a.d)} sub">${s(a.d)} · ${pc(a.dp)}</span>`:per==='all'?(a.ops?`<span class="${cls(profitOf(a))} sub">${s(profitOf(a))} · ${pc(profitOf(a)/(a.ops.T.inv||1)*100)}</span>`:`<span class="mute sub">считаю…</span>`):(a.ops?`<span class="${cls(ytdOf(a))} sub">${s(ytdOf(a))} доход за год</span>`:`<span class="mute sub">считаю…</span>`);
+const pv=a=>a.fr?(per==='all'?`<span class="${cls(a.pr)} sub">${s(a.pr,'usd')} оценка</span>`:`<span class="mute sub">нет данных</span>`):per==='day'?`<span class="${cls(a.d)} sub">${s(a.d)} · ${pc(a.dp)}</span>`:per==='all'?(a.ops?`<span class="${cls(profitOf(a))} sub">${s(profitOf(a))} · ${pc(profitOf(a)/(a.ops.T.inv||1)*100)}</span>`:`<span class="mute sub">считаю…</span>`):(a.hy?`<span class="${cls(a.hy.ytd)} sub">${s(a.hy.ytd)} с начала года</span>`:`<span class="mute sub">считаю…</span>`);
 
 /* ---------- экран капитала ---------- */
 function view(){
@@ -154,13 +154,16 @@ function view(){
   <h1>Мой капитал</h1>
   <div class="big">${ti}<span class="mute" style="font-size:22px;font-weight:500">,${tf} ₽</span></div>
   <div class="sub" style="margin-top:6px">Цель: ${m(goal)} · ${gpct(tv,goal)}%</div>
+  <div style="margin-top:10px;font-variant-numeric:tabular-nums">В Т-Банке: <b>${m(A.filter(a=>!a.fr).reduce((x,a)=>x+a.v,0))}</b></div>
+  <div style="font-variant-numeric:tabular-nums">Во Freedom: <b>${FR?m(FR.net,'usd')+' ≈ '+m(FR.net*FR.rate):'отчёт не загружен'}</b></div>
   <div class="meta">
    <div><span>За день</span><b class="${cls(td)}">${s(td)} · ${pc(tdp)}</b></div>
-   ${profCell()}
+   ${ytdCell()}
    ${passCell(tv)}
    ${A.filter(a=>a.fs).map((a,_,L)=>{const f=classItems(a).filter(i=>i.k==='fut');return `<div><span>Фьючерс${L.length>1?' · '+esc(a.name):''}</span><b>${f.length?f.map(i=>nq.format(i.px)+' пт').join(' · '):'—'}${a.fs.wm!==undefined?` <span class="${a.fs.wm<0?'dn':'mute'}">(${m(a.fs.wm)})</span>`:''}</b></div>`}).join('')||'<div><span>Фьючерс</span><b class="mute">—</b></div>'}
    <div><span>Обновлено</span><b>${upd}</b></div>
   </div>
+  <h2>История капитала</h2>${histCard()}
   <h2>Счета</h2>
   <div class="seg">${[['day','За день'],['year','С начала года'],['all','За всё время']].map(x=>`<button data-p="${x[0]}" aria-pressed="${x[0]===per}">${x[1]}</button>`).join('')}</div>
   <div class="card">${A.map((a,i)=>`<button class="row" data-k="${i}"><span class="l"><span class="nm" style="display:block">${esc(a.name)}</span></span><span class="r"><b>${m(a.v,a.c||'rub')}</b><br>${pv(a)}</span></button>`).join('')}</div>
@@ -169,6 +172,7 @@ function view(){
   <h2>Структура капитала</h2>${structCard(A.flatMap(holdings),'m',true,A.flatMap(classItems).filter(i=>i.k==='fut'),goItems(A))}
   <h2>Разбор прибыли</h2>${profitCard()}
   ${payoutsMain()}
+  <h2>Среднегодовая доходность</h2>${xirrCard()}
   <button class="btn" id="fb" style="background:var(--card);color:var(--ink);border:1px solid var(--line)">Загрузить отчёт Freedom (JSON)</button><input type="file" id="fi" accept=".json,application/json" hidden>
   <button class="btn" id="rf">Обновить данные</button>
   <button class="lnk" id="lk">Заблокировать</button>
@@ -177,6 +181,7 @@ function view(){
 }
 document.addEventListener('click',e=>{
   const p=e.target.closest('[data-p]');if(p){per=p.dataset.p;view();return}
+  const hb=e.target.closest('[data-h]');if(hb){HP=hb.dataset.h;view();return}
   const d=e.target.closest('[data-d]');if(d){const z=d.dataset.d.split('|');DIMS[z[0]]=z[1];if(ov.hidden)view();else if(REPAINT)REPAINT();return}
   const x=e.target.closest('[data-x]');if(x){EX[x.dataset.x]=!EX[x.dataset.x];if(ov.hidden)view();else if(REPAINT)REPAINT();return}
   const k=e.target.closest('[data-k]');if(k)openAcc(+k.dataset.k);
@@ -291,11 +296,12 @@ function openAcc(i){
     <h2>Показатели</h2><div class="card">
      <div class="kv"><span>За день</span><b class="${cls(a.d)}">${s(a.d)} · ${pc(a.dp)}</b></div>
      ${(()=>{const y=posYield(a);return `<div class="kv"><span>Доходность позиций</span><b class="${cls(y.ab)}">${s(y.ab)} · ${pc(y.pct)}</b></div>`})()}
-     <div class="kv"><span>За вчера</span><b class="mute">—</b></div>
-     <div class="kv"><span>С начала года</span><b class="mute">—</b></div>
+     <div class="kv"><span>За вчера</span><b class="${a.hy?cls(a.hy.yday):'mute'}">${a.hy?s(a.hy.yday):'—'}</b></div>
+     <div class="kv"><span>С начала года</span><b class="${a.hy?cls(a.hy.ytd):'mute'}">${a.hy?s(a.hy.ytd):'—'}</b></div>
+     <div class="kv"><span>Среднегодовая доходность</span><b>${xirrAcc(a)}</b></div>
      ${ma?`<div class="kv"><span>Достаточность капитала</span><b>${nf.format(q(ma.fundsSufficiencyLevel))}</b></div>`:''}
      ${ma&&q(ma.amountOfMissingFunds)>0?`<div class="kv"><span>Не хватает средств</span><b class="dn">${m(q(ma.amountOfMissingFunds))}</b></div>`:''}
-     ${a.fs?[['Рубли на счёте',a.fs.money],['Заблокировано рублей',a.fs.blocked],['Доступно для вывода',a.fs.wm],['Заблокировано под обеспечение',a.fs.wg],['Ликвидный портфель',ma&&q(ma.liquidPortfolio)],['Начальная маржа',ma&&q(ma.startingMargin)],['Минимальная маржа',ma&&q(ma.minimalMargin)]].filter(r=>r[1]!==undefined&&r[1]!==null&&r[1]!==false).map(r=>`<div class="kv"><span>${r[0]}</span><b class="${r[1]<0?'dn':''}">${m(r[1])}</b></div>`).join(''):''}
+     ${a.fs?[['Рубли на счёте',a.fs.money],['Заблокировано рублей',a.fs.blocked],['Доступно для вывода',a.fs.wm],['Заблокировано (лимиты вывода)',a.fs.wb],['Заблокировано под обеспечение',a.fs.wg],['Ликвидный портфель',ma&&q(ma.liquidPortfolio)],['Начальная маржа',ma&&q(ma.startingMargin)],['Минимальная маржа',ma&&q(ma.minimalMargin)]].filter(r=>r[1]!==undefined&&r[1]!==null&&r[1]!==false).map(r=>`<div class="kv"><span>${r[0]}</span><b class="${r[1]<0?'dn':''}">${m(r[1])}</b></div>`).join(''):''}
     </div>
     <h2>Прибыль и операции</h2>${opsCard(a)}
     ${payoutsAcc(a)}
@@ -331,7 +337,7 @@ async function opsFor(a){
   return items;
 }
 function sumOps(items){
-  const y=new Date().getFullYear()+'-01-01',z=()=>({inv:0,out:0,real:0,div:0,coup:0,tax:0,fee:0,vm:0}),T=z(),Y=z(),EV=[];
+  const y=new Date().getFullYear()+'-01-01',z=()=>({inv:0,out:0,real:0,div:0,coup:0,tax:0,fee:0,vm:0}),T=z(),Y=z(),EV=[],R=[],FL=[],rs=new Date(Date.now()-380*864e5).toISOString().slice(0,10);
   const mv=v=>{if(!v)return 0;const c=String(v.currency||'rub').toLowerCase();return q(v)*(c==='rub'?1:(FXR[c.toUpperCase()]||FXR.USD||80))};
   items.forEach(o=>{
     const t=String(o.type).replace('OPERATION_TYPE_',''),d=String(o.date).slice(0,10),pay=mv(o.payment);
@@ -345,8 +351,10 @@ function sumOps(items){
     else if(/FEE/.test(t))k='fee';
     else if(/VARMARGIN/.test(t))k='vm';
     if(k){T[k]+=val;if(d>=y)Y[k]+=val;if(k==='div'||k==='coup')EV.push({d,k,v:val,u:o.instrumentUid||''})}
+    if(d>=rs)R.push({d,t,u:o.instrumentUid||'',q:Number(o.quantityDone||o.quantity)||0,p:q(o.payment),c:String((o.payment&&o.payment.currency)||'rub').toLowerCase()});
+    if(k==='inv')FL.push({d,v:val});else if(k==='out')FL.push({d,v:-val});
   });
-  return {T,Y,EV,n:items.length};
+  return {T,Y,EV,R,FL,n:items.length};
 }
 function attachOps(){A.forEach(a=>{const c=OC[a.id];if(c&&!a.fr)a.ops=c.ops})}
 async function loadOps(){
@@ -542,13 +550,11 @@ function dimKey(dim,h){
 }
 const goFut=a=>(a.pos||[]).filter(x=>x.instrumentType==='futures').reduce((z,x)=>{const g=FM[x.instrumentUid];return z+(g?(q(x.quantity)>=0?g.b:g.s)*Math.abs(q(x.quantityLots)||q(x.quantity)):0)},0);
 const goItems=L=>L.filter(a=>!a.fr&&(a.pos||[]).some(x=>x.instrumentType==='futures')).map(a=>{
-  const f=a.fs||{},c=goFut(a),sm=a.ma?q(a.ma.startingMargin):0;
-  if(c>0)return {acc:a.name,v:c,src:'ГО на контракт × число контрактов'};
-  if(f.wg>0)return {acc:a.name,v:f.wg,src:'заблокировано под обеспечение (данные брокера)'};
-  if(sm>0)return {acc:a.name,v:sm,src:'начальная маржа (данные брокера)'};
-  if(f.blocked>0)return {acc:a.name,v:f.blocked,src:'заблокированные рубли (данные брокера)'};
-  return {acc:a.name,v:0,src:''};
-}).filter(g=>g.v>0);
+  const f=a.fs||{},ma=a.ma||{};
+  const C=[['начальная маржа (данные брокера)',q(ma.startingMargin)],['заблокировано, лимиты вывода (данные брокера)',f.wb],['заблокировано под обеспечение (данные брокера)',f.wg],['заблокированные рубли (данные брокера)',f.blocked],['ГО по ставке биржи × контракты (может быть выше)',goFut(a)]].filter(c=>c[1]>0);
+  if(!C.length)return null;
+  return {acc:a.name,v:C[0][1],src:C[0][0],alts:C.slice(1).map(c=>({src:c[0],v:c[1]}))};
+}).filter(Boolean);
 function structCard(items,sc,showAcc,fut,goL){
   const dim=DIMS[sc]||'cur',base=items.reduce((x,i)=>x+i.v,0),G={};
   items.forEach(i=>{const k=dimKey(dim,i);(G[k]=G[k]||[]).push(i)});
@@ -556,7 +562,7 @@ function structCard(items,sc,showAcc,fut,goL){
   const tabs=`<div class="seg">${[['cur','Валюта'],['cnt','Страны'],['reg','Регионы'],['sec','Сектора'],['lim','Ограничения']].map(x=>`<button data-d="${sc}|${x[0]}" aria-pressed="${dim===x[0]}">${x[1]}</button>`).join('')}</div>`;
   if(dim==='lim'){
     const blk=items.filter(i=>i.blk),bV=blk.reduce((x,i)=>x+i.v,0),goV=(goL||[]).reduce((x,g)=>x+g.v,0),liq=base-bV-goV;
-    const R=[['Ликвидная часть',liq,[]],['Заблокировано и с риском ограничений',bV,(showAcc?mergeItems(blk):blk).map(i=>({n:i.n+(i.why?' · '+i.why:''),v:i.v})).sort((x,y)=>y.v-x.v)],['Под фьючерсы (ГО)',goV,(goL||[]).map(g=>({n:'Счёт «'+g.acc+'»'+(g.src?' · '+g.src:''),v:g.v}))]];
+    const R=[['Ликвидная часть',liq,[]],['Заблокировано и с риском ограничений',bV,(showAcc?mergeItems(blk):blk).map(i=>({n:i.n+(i.why?' · '+i.why:''),v:i.v})).sort((x,y)=>y.v-x.v)],['Под фьючерсы (ГО)',goV,(goL||[]).flatMap(g=>[{n:'Счёт «'+g.acc+'» · '+g.src,v:g.v}].concat((g.alts||[]).map(x=>({n:'для сравнения: '+x.src,v:x.v}))))]];
     const body2=R.map(r=>{
       const p=base?r[1]/base*100:0,key=sc+':dlim:'+r[0],open=EX[key]&&r[2].length;
       const list=open?r[2].map(i=>`<div class="mem"><span>${esc(i.n)}</span><span>${m(i.v)} · ${nf.format(base?i.v/base*100:0)}%</span></div>`).join(''):'';
@@ -570,6 +576,168 @@ function structCard(items,sc,showAcc,fut,goL){
     return `<div class="item xr" data-x="${esc(key)}"><div class="top"><span>${open?'▾':'▸'} ${esc(r.k)}</span><b>${m(r.v)}</b></div><div class="top sub"><span>${nf.format(p)}%</span><span></span></div><div class="bar"><b style="width:${Math.max(Math.min(p,100),.5)}%"></b></div>${list}</div>`;
   }).join('');
   return `${tabs}<div class="card">${body||'<div class="item sub">Нет данных</div>'}</div>${dim==='cur'?futInfo(fut||[]):''}<div class="sub" style="margin-top:8px">Облигации, номинированные в валюте, учтены в валюте номинала. Страна и сектор берутся у брокера. Фонды считаются одной позицией, без разбора по составу. «Не определено» — брокер не дал данных.</div>`;
+}
+/* ---------- история стоимости, доходность ---------- */
+let HI=null,HP='ytd',HST='idle',HERR='';
+const iso=d=>d.toISOString().slice(0,10);
+const addDays=(s,n)=>{const d=new Date(s+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return iso(d)};
+async function api2(p,b){try{return await api(p,b)}catch(e){await new Promise(r=>setTimeout(r,1500));return await api(p,b)}}
+async function candles(uid){
+  ST.cd=ST.cd||{};
+  const c=ST.cd[uid],now=Date.now();
+  if(c&&now-c.t<432e5)return c.c;
+  const today=iso(new Date()),start=addDays(today,-372),map={};
+  for(const r0 of [[start,addDays(start,186)],[addDays(start,187),today]]){
+    const r=await api2('MarketDataService/GetCandles',{instrumentId:uid,from:r0[0]+'T00:00:00Z',to:r0[1]+'T23:59:59Z',interval:'CANDLE_INTERVAL_DAY'});
+    (r.candles||[]).forEach(x=>{const v=q(x.close);if(v>0)map[String(x.time).slice(0,10)]=v});
+  }
+  ST.cd[uid]={t:now,c:map};
+  return map;
+}
+function px(map,D){
+  if(!map)return 0;
+  if(map[D]!==undefined)return map[D];
+  let d=D;for(let i=0;i<10;i++){d=addDays(d,-1);if(map[d]!==undefined)return map[d]}
+  const k=Object.keys(map).sort();return k.length?map[k[0]]:0;
+}
+async function fxHistory(){
+  try{
+    if(!ST.fxu){const r=await api('InstrumentsService/FindInstrument',{query:'USD000UTSTOM'});const c=(r.instruments||[]).find(i=>String(i.ticker).toUpperCase()==='USD000UTSTOM');if(c)ST.fxu=c.uid}
+    return ST.fxu?await candles(ST.fxu):null;
+  }catch(e){return null}
+}
+async function imoex(){
+  ST.im=ST.im||{};const now=Date.now();
+  if(ST.im.t&&now-ST.im.t<432e5&&ST.im.c)return ST.im.c;
+  const today=iso(new Date()),from=addDays(today,-372),map={};
+  try{
+    for(let st=0;st<1000;st+=100){
+      const r=await fetch(`https://iss.moex.com/iss/history/engines/stock/markets/index/securities/IMOEX.json?iss.meta=off&iss.only=history&history.columns=TRADEDATE,CLOSE&from=${from}&till=${today}&start=${st}`);
+      if(!r.ok)throw 0;
+      const rows=((await r.json()).history||{}).data||[];
+      rows.forEach(x=>{if(x[1])map[x[0]]=x[1]});
+      if(rows.length<100)break;
+    }
+  }catch(e){}
+  if(Object.keys(map).length>20){ST.im={t:now,c:map};return map}
+  try{
+    const r=await api('InstrumentsService/FindInstrument',{query:'TMOS'});
+    const c=(r.instruments||[]).find(i=>String(i.ticker).toUpperCase()==='TMOS');
+    if(c){const m2=await candles(c.uid);if(Object.keys(m2).length>20){ST.im={t:now,c:m2,proxy:1};return m2}}
+  }catch(e){}
+  return null;
+}
+const ccyOf=x=>{const mm=/^(USD|EUR|CNY|HKD|GBP|TRY|KZT|JPY|CHF|RUB)/i.exec(x.ticker||'');if(mm)return mm[1].toLowerCase();const n=nameOf(x);return /долл/i.test(n)?'usd':/евро/i.test(n)?'eur':/юан/i.test(n)?'cny':'rub'};
+const dqOf=o=>(/(^|_)BUY/.test(o.t)||o.t==='INPUT_SECURITIES')?o.q:((/(^|_)SELL/.test(o.t)||o.t==='OUTPUT_SECURITIES'||/^BOND_REPAYMENT/.test(o.t))?-o.q:0);
+function accSeries(a,dates,CM,FXU){
+  const today=dates[dates.length-1],qty={},cash={},ref={};let anom=0;
+  a.pos.forEach(x=>{
+    const t=x.instrumentType;if(t==='futures')return;
+    if(t==='currency'){const c=ccyOf(x);cash[c]=(cash[c]||0)+q(x.quantity);return}
+    const u=x.instrumentUid;qty[u]=(qty[u]||0)+q(x.quantity);
+    ref[u]={pm:q(x.currentPrice),cur:String((x.currentPrice&&x.currentPrice.currency)||'rub').toLowerCase(),c:px(CM[u],today),m:CM[u]};
+  });
+  const ops=a.ops.R.slice().sort((x,y)=>x.d<y.d?1:x.d>y.d?-1:0);
+  ops.forEach(o=>{if(o.u&&o.q&&!ref[o.u]&&o.p&&dqOf(o)){ref[o.u]={pm:Math.abs(o.p)/o.q,cur:o.c,c:px(CM[o.u],o.d),m:CM[o.u]}}});
+  const fx=(c,D)=>c==='rub'?1:(c==='usd'?(FXU?px(FXU,D):0):0)||(FXR[c.toUpperCase()]||(c==='usd'?(FXR.USD||80):80));
+  const money=(u,D)=>{const r=ref[u];if(!r)return 0;const sc=r.m&&r.c?px(r.m,D)/r.c:1;return r.pm*sc*fx(r.cur,D)};
+  const out={};let k=0;const bad=new Set();
+  for(let i=dates.length-1;i>=0;i--){
+    const D=dates[i];
+    while(k<ops.length&&ops[k].d>D){const o=ops[k++];cash[o.c]=(cash[o.c]||0)-o.p;const dq=dqOf(o);if(dq&&o.u)qty[o.u]=(qty[o.u]||0)-dq}
+    let v=0;
+    for(const u in qty){const n=qty[u];if(!n)continue;if(n<-1e-6)bad.add(u);v+=n*money(u,D)}
+    for(const c in cash)v+=cash[c]*fx(c,D);
+    out[D]=v;
+  }
+  return {out,anom:bad.size};
+}
+async function buildHistory(){
+  const acc=A.filter(a=>!a.fr&&a.ops&&a.ops.R);
+  if(!acc.length||HST==='loading')return;
+  HST='loading';
+  try{
+    const today=iso(new Date()),dates=[];
+    for(let i=372;i>=0;i--)dates.push(addDays(today,-i));
+    const need=new Set();
+    acc.forEach(a=>{
+      a.pos.forEach(x=>{if(x.instrumentUid&&x.instrumentType!=='currency'&&x.instrumentType!=='futures')need.add(x.instrumentUid)});
+      a.ops.R.forEach(o=>{if(o.u&&o.q&&dqOf(o))need.add(o.u)});
+    });
+    const uids=[...need],CM={};let i=0;
+    const work=async()=>{while(i<uids.length){const u=uids[i++];try{CM[u]=await candles(u)}catch(e){}}};
+    await Promise.all([work(),work(),work(),work(),work(),work()]);
+    save();
+    const FXU=await fxHistory(),IM=await imoex();
+    const VT={},VA={},accStat={};let anom=0;
+    dates.forEach(d=>VT[d]=0);
+    acc.forEach(a=>{const r=accSeries(a,dates,CM,FXU);VA[a.id]=r.out;anom+=r.anom;dates.forEach(d=>VT[d]+=r.out[d])});
+    const FL=acc.flatMap(a=>a.ops.FL);
+    const y0=(new Date().getFullYear()-1)+'-12-31',yd1=addDays(today,-1),yd2=addDays(today,-2);
+    const net=(L,from,to)=>L.filter(f=>f.d>from&&f.d<=to).reduce((x,f)=>x+f.v,0);
+    const stat=(V,L)=>({ytd:V[today]-V[y0]-net(L,y0,today),yday:V[yd1]-V[yd2]-net(L,yd2,yd1),v0:V[y0],flowsY:net(L,y0,today)});
+    acc.forEach(a=>{accStat[a.id]=stat(VA[a.id],a.ops.FL)});
+    HI={dates,VT,VA,IM,FL,anom,acc:accStat,tot:stat(VT,FL),proxy:!!(ST.im&&ST.im.proxy),n:uids.length};
+    attachHy();
+    HST='done';
+  }catch(e){HST='err';HERR=e&&e.message||String(e)}
+}
+function attachHy(){if(HI)A.forEach(a=>{if(HI.acc[a.id])a.hy=HI.acc[a.id]})}
+function ytdCell(){
+  if(!HI)return `<div><span>Прибыль с начала года</span><b class="mute">${HST==='err'?'нет данных':'считаю…'}</b></div>`;
+  const t=HI.tot,base=t.v0+Math.max(0,t.flowsY);
+  return `<div><span>Прибыль с начала года · Т-Банк</span><b class="${cls(t.ytd)}">${s(t.ytd)}${base>0?' · '+pc(t.ytd/base*100):''}</b></div>`;
+}
+function benchSeries(ds){
+  if(!HI.IM)return null;
+  const I=d=>px(HI.IM,d),fl={},out={};
+  HI.FL.forEach(f=>{fl[f.d]=(fl[f.d]||0)+f.v});
+  let units=HI.VT[ds[0]]/(I(ds[0])||1);
+  ds.forEach((d,i)=>{if(i>0&&fl[d])units+=fl[d]/(I(d)||1);out[d]=units*I(d)});
+  return out;
+}
+function histCard(){
+  if(!HI)return `<div class="card"><div class="item sub">${HST==='err'?esc('Не удалось построить историю: '+HERR):'Строю историю по операциям и ценам закрытия. При первом запуске это занимает до минуты.'}</div></div>`;
+  const today=HI.dates[HI.dates.length-1];
+  const d0=HP==='ytd'?(new Date().getFullYear()-1)+'-12-31':addDays(today,HP==='1m'?-31:HP==='3m'?-92:HP==='6m'?-183:-365);
+  const ds=HI.dates.filter(d=>d>=d0),B=benchSeries(ds);
+  const all=[...ds.map(d=>HI.VT[d]),...(B?ds.map(d=>B[d]):[])],lo=Math.min(...all),hi=Math.max(...all),rg=hi-lo||1;
+  const W=340,H=170,P=8,X=i=>P+i*(W-2*P)/Math.max(1,ds.length-1),Y=v=>H-P-(v-lo)/rg*(H-2*P);
+  const line=(f,c)=>`<polyline fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" points="${ds.map((d,i)=>X(i).toFixed(1)+','+Y(f(d)).toFixed(1)).join(' ')}"/>`;
+  const mn=v=>nf.format(v/1e6)+' млн';
+  const dt=d=>d.slice(8)+'.'+d.slice(5,7);
+  const last=ds[ds.length-1],diff=B?HI.VT[last]-B[last]:0;
+  return `<div class="seg">${[['1m','1М'],['3m','3М'],['6m','6М'],['ytd','С нач. года'],['1y','1 год']].map(x=>`<button data-h="${x[0]}" aria-pressed="${HP===x[0]}">${x[1]}</button>`).join('')}</div>
+  <div class="card"><div class="item"><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="График капитала" style="display:block">${B?line(d=>B[d],'#E0A030'):''}${line(d=>HI.VT[d],'var(--up)')}</svg>
+  <div class="top sub"><span>${dt(ds[0])}</span><span>${mn(lo)} — ${mn(hi)}</span><span>${dt(last)}</span></div>
+  <div class="top" style="margin-top:8px"><span><span style="color:var(--up)">●</span> Капитал</span><b>${m(HI.VT[last])}</b></div>
+  ${B?`<div class="top"><span><span style="color:#E0A030">●</span> ${HI.proxy?'Фонд на индекс Мосбиржи':'IMOEX'} при тех же вложениях</span><b>${m(B[last])}</b></div>
+  <div class="top"><span>${diff>=0?'Портфель обгоняет индекс':'Портфель отстаёт от индекса'}</span><b class="${cls(diff)}">${s(diff)}</b></div>`:'<div class="sub" style="margin-top:6px">Данные индекса Мосбиржи получить не удалось.</div>'}</div></div>
+  <div class="sub" style="margin-top:8px">Только счета Т-Банка, без Freedom. История восстановлена по операциям и ценам закрытия, это оценка${HI.anom?` (найдено расхождений: ${HI.anom}, возможно, из-за переводов бумаг или сплитов)`:''}.</div>`;
+}
+function xirr(cf){
+  cf=cf.slice().sort((x,y)=>x.d<y.d?-1:1);
+  if(cf.length<2||!cf.some(c=>c.v<0)||!cf.some(c=>c.v>0))return null;
+  const t0=new Date(cf[0].d).getTime(),f=r=>cf.reduce((z,c)=>z+c.v/Math.pow(1+r,(new Date(c.d).getTime()-t0)/31557600000),0);
+  let lo=-0.99,hi=20,flo=f(lo),fhi=f(hi);
+  if(!isFinite(flo)||!isFinite(fhi)||flo*fhi>0)return null;
+  for(let i=0;i<200;i++){const mid=(lo+hi)/2,fm=f(mid);if(Math.abs(fm)<1e-7)return mid;if(flo*fm<0){hi=mid}else{lo=mid;flo=fm}}
+  return (lo+hi)/2;
+}
+function xirrOf(flows,value){
+  const today=iso(new Date());
+  const r=xirr(flows.map(f=>({d:f.d,v:-f.v})).concat([{d:today,v:value}]));
+  return r===null?'—':pc(r*100);
+}
+function xirrAcc(a){return a.ops?xirrOf(a.ops.FL,a.v):'—'}
+function xirrCard(){
+  const tb=A.filter(a=>!a.fr),withOps=tb.filter(a=>a.ops),full=withOps.length===tb.length&&tb.length>0;
+  const frF=FR?FR.bank.map(b=>({d:b.date,v:b.usd*FR.rate})):[];
+  const tbF=withOps.flatMap(a=>a.ops.FL),tbV=withOps.reduce((x,a)=>x+a.v,0),frV=FR?FR.net*FR.rate:0;
+  const rows=[['Весь капитал',full?xirrOf(tbF.concat(frF),tbV+frV):'считаю…'],['Т-Банк',full?xirrOf(tbF,tbV):'считаю…']];
+  if(FR)rows.push(['Freedom',xirrOf(frF,frV)]);
+  withOps.forEach(a=>rows.push([a.name,xirrAcc(a)]));
+  return `<div class="card">${rows.map(r=>`<div class="kv"><span>${esc(r[0])}</span><b>${r[1]}</b></div>`).join('')}</div><div class="sub" style="margin-top:8px">Среднегодовая доходность считается по датам внесений и выводов денег (как XIRR). Если на счёт переводились бумаги, а не деньги, или большая часть истории вне данных, значение может быть неточным.</div>`;
 }
 /* ---------- Freedom: загрузка отчёта брокера (JSON) ---------- */
 async function loadFR(){FR=null;try{const b=localStorage.getItem('frd');if(b&&PIN)FR=JSON.parse(await unseal(b,PIN))}catch(e){}}
