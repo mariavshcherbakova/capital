@@ -79,29 +79,75 @@ async function seal(t,pin){const salt=crypto.getRandomValues(new Uint8Array(16))
 async function unseal(blob,pin){const o=JSON.parse(blob);return td.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:ub(o.i)},await dk(pin,ub(o.s)),ub(o.c)))}
 const getBlob=()=>{try{return localStorage.getItem('tok')}catch(e){return null}};
 
+let TAB='cap';
+function nav(on){const n=$('tb');if(!n)return;n.hidden=!on;n.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===TAB)))}
+const PINRE=/^\d{8}$/;
+const idbO=()=>new Promise((res,rej)=>{const r=indexedDB.open('capk',1);r.onupgradeneeded=()=>r.result.createObjectStore('k');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+async function idbGet(k){const d=await idbO();return new Promise((res,rej)=>{const r=d.transaction('k').objectStore('k').get(k);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+async function idbSet(k,v){const d=await idbO();return new Promise((res,rej)=>{const t=d.transaction('k','readwrite');t.objectStore('k').put(v,k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error)})}
+async function idbDel(k){const d=await idbO();return new Promise((res,rej)=>{const t=d.transaction('k','readwrite');t.objectStore('k').delete(k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error)})}
+const SESS=9e5; // 15 минут без повторного ввода PIN
+async function sessSave(pin){try{const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']),iv=crypto.getRandomValues(new Uint8Array(12));const c=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,te.encode(pin));await idbSet('s',{key,iv,c,exp:Date.now()+SESS})}catch(e){}}
+async function sessLoad(){try{const s=await idbGet('s');if(!s||s.exp<Date.now())return null;return td.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:s.iv},s.key,s.c))}catch(e){return null}}
+async function sessTouch(){try{const s=await idbGet('s');if(s&&s.exp>Date.now()){s.exp=Date.now()+SESS;await idbSet('s',s)}}catch(e){}}
+async function sessClear(){try{await idbDel('s')}catch(e){}}
+let LAST=Date.now(),LASTW=0;
+function activity(){LAST=Date.now();if(TOKEN&&LAST-LASTW>20000){LASTW=LAST;sessTouch()}}
+document.addEventListener('click',activity,true);
+document.addEventListener('touchstart',activity,{capture:true,passive:true});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&TOKEN){if(Date.now()-LAST>SESS)doLock();else activity()}});
+setInterval(()=>{if(TOKEN&&Date.now()-LAST>SESS)doLock()},30000);
+async function doLock(){TOKEN='';PIN='';FR=null;HI=null;HST='idle';A=[];DATA=[];await sessClear();lock()}
+async function boot(){
+  try{const p=await sessLoad();if(p&&getBlob()){TOKEN=await unseal(getBlob(),p);PIN=p;activity();start();return}}catch(e){}
+  lock();
+}
 function lock(msg){
   const has=!!getBlob();
-  ov.hidden=true;
+  ov.hidden=true;nav(false);
   app.innerHTML=`<h1>Мой капитал</h1><div class="big" style="font-size:28px">${has?'Введите PIN':'Первый вход'}</div>
   ${has?'':'<p class="sub">Токен «только чтение» хранится на этом устройстве только в зашифрованном виде.</p><input class="in" id="tk" type="password" placeholder="Токен T-Invest API" autocomplete="off" autocapitalize="off">'}
-  <input class="in" id="pin" type="password" inputmode="numeric" placeholder="${has?'PIN':'Придумайте PIN, не короче 6 цифр'}" autocomplete="off">
+  <input class="in" id="pin" type="password" inputmode="numeric" maxlength="${has?32:8}" placeholder="${has?'PIN':'Придумайте PIN из 8 цифр'}" autocomplete="off">
+  ${has?'':'<input class="in" id="pin2" type="password" inputmode="numeric" maxlength="8" placeholder="Повторите PIN" autocomplete="off">'}
   <button class="btn" id="go">${has?'Войти':'Сохранить и войти'}</button>
   ${has?'<button class="lnk" id="rs">Сбросить токен</button>':''}
   <div class="msg dn" id="msg">${esc(msg||'')}</div>`;
-  $('go').onclick=async()=>{
-    const pin=$('pin').value,msg=$('msg');PIN=pin;
+  const go=async()=>{
+    const pin=$('pin').value,msg=$('msg');
     try{
-      if(has){TOKEN=await unseal(getBlob(),pin)}
-      else{
+      if(has){
+        TOKEN=await unseal(getBlob(),pin);PIN=pin;
+        if(!PINRE.test(pin)){newPin();return}
+      }else{
         const t=$('tk').value.trim();
         if(!t){msg.textContent='Вставьте токен.';return}
-        if(pin.length<6){msg.textContent='PIN должен быть не короче 6 символов.';return}
-        localStorage.setItem('tok',await seal(t,pin));TOKEN=t;
+        if(!PINRE.test(pin)){msg.textContent='PIN — ровно 8 цифр.';return}
+        if(pin!==$('pin2').value){msg.textContent='PIN не совпадает.';return}
+        localStorage.setItem('tok',await seal(t,pin));TOKEN=t;PIN=pin;
       }
-    }catch(e){msg.textContent=has?'Неверный PIN.':'Не удалось сохранить токен в браузере.';return}
-    start();
+    }catch(e){TOKEN='';PIN='';msg.textContent=has?'Неверный PIN.':'Не удалось сохранить токен в браузере.';return}
+    await sessSave(PIN);activity();start();
   };
-  if(has)$('rs').onclick=()=>{if(confirm('Удалить сохранённый токен с этого устройства?')){try{localStorage.removeItem('tok')}catch(e){}lock()}};
+  $('go').onclick=go;
+  if(has)$('pin').addEventListener('input',e=>{if(PINRE.test(e.target.value))go()});
+  if(has)$('rs').onclick=()=>{if(confirm('Удалить сохранённый токен с этого устройства?')){try{localStorage.removeItem('tok')}catch(e){}sessClear();lock()}};
+}
+function newPin(){
+  app.innerHTML=`<h1>Мой капитал</h1><div class="big" style="font-size:28px">Новый PIN</div><p class="sub">Теперь PIN состоит из 8 цифр. Придумайте новый, токен вводить заново не нужно.</p>
+  <input class="in" id="np" type="password" inputmode="numeric" maxlength="8" placeholder="Новый PIN, 8 цифр" autocomplete="off">
+  <input class="in" id="np2" type="password" inputmode="numeric" maxlength="8" placeholder="Повторите PIN" autocomplete="off">
+  <button class="btn" id="ng">Сохранить</button><div class="msg dn" id="msg"></div>`;
+  $('ng').onclick=async()=>{
+    const a=$('np').value,b=$('np2').value,msg=$('msg');
+    if(!PINRE.test(a)){msg.textContent='PIN — ровно 8 цифр.';return}
+    if(a!==b){msg.textContent='PIN не совпадает.';return}
+    try{
+      const old=PIN,fb=localStorage.getItem('frd');
+      localStorage.setItem('tok',await seal(TOKEN,a));
+      if(fb){try{localStorage.setItem('frd',await seal(await unseal(fb,old),a))}catch(e){}}
+      PIN=a;await sessSave(a);activity();start();
+    }catch(e){msg.textContent='Не удалось сохранить новый PIN.'}
+  };
 }
 
 /* ---------- данные ---------- */
@@ -134,7 +180,7 @@ async function start(){
   app.innerHTML='<h1>Мой капитал</h1><div class="big" style="font-size:28px">Загружаю…</div>';
   try{await load();view();enrich().then(n=>{if(n&&ov.hidden&&A.length)view()});loadOps().then(()=>{if(!A.length)return;if(ov.hidden)view();else if(REPAINT)REPAINT();return buildHistory()}).then(()=>{if(!A.length)return;if(ov.hidden)view();else if(REPAINT)REPAINT()});loadEvents().then(()=>{if(!A.length)return;if(ov.hidden)view();else if(REPAINT)REPAINT()})}catch(e){
     app.innerHTML=`<h1>Мой капитал</h1><div class="big" style="font-size:24px">Не удалось загрузить</div><p class="msg dn">${esc(e.message)}</p><button class="btn" id="rt">Повторить</button><button class="lnk" id="lk">Выйти</button>`;
-    $('rt').onclick=start;$('lk').onclick=()=>{TOKEN='';lock()};
+    $('rt').onclick=start;$('lk').onclick=()=>doLock();
   }
 }
 const goalOf=a=>ST['g'+a.id]!=null?+ST['g'+a.id]:goalFromName(a.name);
@@ -177,11 +223,12 @@ function view(){
   <button class="btn" id="rf">Обновить данные</button>
   <button class="lnk" id="lk">Заблокировать</button>
   <p class="note">Прочерки появятся после подключения операций: «с начала года», прибыль в рублях, дивиденды. Счёт Freedom обновляется загрузкой отчёта брокера. Его данные в браузере тоже зашифрованы PIN-кодом.</p>`;
-  $('rf').onclick=start;$('lk').onclick=()=>{TOKEN='';PIN='';lock()};$('fb').onclick=()=>$('fi').click();$('fi').onchange=importFR;
+  $('rf').onclick=start;$('lk').onclick=()=>doLock();bindChart('hc');$('fb').onclick=()=>$('fi').click();$('fi').onchange=importFR;
 }
 document.addEventListener('click',e=>{
   const p=e.target.closest('[data-p]');if(p){per=p.dataset.p;view();return}
   const hb=e.target.closest('[data-h]');if(hb){HP=hb.dataset.h;view();return}
+  const bm=e.target.closest('[data-bm]');if(bm){ST.bm=!ST.bm;save();view();return}
   const d=e.target.closest('[data-d]');if(d){const z=d.dataset.d.split('|');DIMS[z[0]]=z[1];if(ov.hidden)view();else if(REPAINT)REPAINT();return}
   const x=e.target.closest('[data-x]');if(x){EX[x.dataset.x]=!EX[x.dataset.x];if(ov.hidden)view();else if(REPAINT)REPAINT();return}
   const k=e.target.closest('[data-k]');if(k)openAcc(+k.dataset.k);
@@ -688,33 +735,76 @@ function ytdCell(){
   const t=HI.tot,base=t.v0+Math.max(0,t.flowsY);
   return `<div><span>Прибыль с начала года · Т-Банк</span><b class="${cls(t.ytd)}">${s(t.ytd)}${base>0?' · '+pc(t.ytd/base*100):''}</b></div>`;
 }
+const CHD={};
+function lineChart(id,ds,S,fa,ft){
+  const all=S.flatMap(z=>ds.map(d=>z.f(d))),lo=Math.min(...all),hi=Math.max(...all),rg=hi-lo||1;
+  const W=340,H=170,P=8,n=ds.length,X=i=>P+i*(W-2*P)/Math.max(1,n-1),Y=v=>H-P-(v-lo)/rg*(H-2*P);
+  CHD[id]={ds,S,X,Y,W,P,ft};
+  const dt=d=>d.slice(8)+'.'+d.slice(5,7);
+  return `<svg id="${id}" viewBox="0 0 ${W} ${H}" width="100%" style="display:block;touch-action:pan-y;cursor:crosshair" role="img" aria-label="График">
+   ${S.map(z=>`<polyline fill="none" stroke="${z.c}" stroke-width="2" stroke-linejoin="round" points="${ds.map((d,i)=>X(i).toFixed(1)+','+Y(z.f(d)).toFixed(1)).join(' ')}"/>`).join('')}
+   <line id="${id}x" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--mute)" stroke-width="1" stroke-dasharray="3 3" visibility="hidden"/>
+   ${S.map((z,k)=>`<circle id="${id}c${k}" r="4" fill="${z.c}" stroke="var(--card)" stroke-width="2" visibility="hidden"/>`).join('')}
+  </svg>
+  <div class="top sub"><span>${dt(ds[0])}</span><span>${fa(lo)} — ${fa(hi)}</span><span>${dt(ds[n-1])}</span></div>
+  <div class="sub" id="${id}t" style="min-height:40px;margin-top:6px">${chartText(id,n-1)}</div>`;
+}
+function chartText(id,i){
+  const c=CHD[id],d=c.ds[i];
+  return `<b>${d.slice(8)}.${d.slice(5,7)}.${d.slice(0,4)}</b><br>`+c.S.map(z=>`<span style="color:${z.c}">●</span> ${z.l}: ${c.ft(z.f(d))}`).join('<br>');
+}
+function bindChart(id){
+  const svg=$(id),c=CHD[id];if(!svg||!c)return;
+  const set=i=>{
+    i=Math.max(0,Math.min(c.ds.length-1,i));const x=c.X(i),ln=$(id+'x');
+    ln.setAttribute('x1',x);ln.setAttribute('x2',x);ln.setAttribute('visibility','visible');
+    c.S.forEach((z,k)=>{const ci=$(id+'c'+k);ci.setAttribute('cx',x);ci.setAttribute('cy',c.Y(z.f(c.ds[i])));ci.setAttribute('visibility','visible')});
+    $(id+'t').innerHTML=chartText(id,i);
+  };
+  const at=e=>{const r=svg.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*c.W;set(Math.round((x-c.P)/((c.W-2*c.P)/Math.max(1,c.ds.length-1))))};
+  svg.addEventListener('pointerdown',e=>{try{svg.setPointerCapture(e.pointerId)}catch(_){}at(e)});
+  svg.addEventListener('pointermove',at);
+}
+function capAt(d){return HI.VT[d]+(ST.frOn!==false&&HI.VF?(HI.VF[d]||0):0)}
 function benchSeries(ds){
   if(!HI.IM)return null;
-  const I=d=>px(HI.IM,d),fl={},out={};
-  HI.FL.forEach(f=>{fl[f.d]=(fl[f.d]||0)+f.v});
-  let units=HI.VT[ds[0]]/(I(ds[0])||1);
-  ds.forEach((d,i)=>{if(i>0&&fl[d])units+=fl[d]/(I(d)||1);out[d]=units*I(d)});
+  const I=d=>px(HI.IM,d)||1,fl={},out={},frOn=ST.frOn!==false&&!!HI.VF;
+  HI.FL.concat(frOn?HI.FLF:[]).forEach(f=>{fl[f.d]=(fl[f.d]||0)+f.v});
+  let units=capAt(ds[0])/I(ds[0]);
+  ds.forEach((d,i)=>{if(i>0&&fl[d])units+=fl[d]/I(d);out[d]=units*I(d)});
   return out;
 }
-function histCard(){
-  if(!HI)return `<div class="card"><div class="item sub">${HST==='err'?esc('Не удалось построить историю: '+HERR):'Строю историю по операциям и ценам закрытия. При первом запуске это занимает до минуты.'}</div></div>`;
+function periodDates(){
   const today=HI.dates[HI.dates.length-1];
   const d0=HP==='ytd'?(new Date().getFullYear()-1)+'-12-31':addDays(today,HP==='1m'?-31:HP==='3m'?-92:HP==='6m'?-183:-365);
-  const ds=HI.dates.filter(d=>d>=d0),B=benchSeries(ds);
-  const all=[...ds.map(d=>HI.VT[d]),...(B?ds.map(d=>B[d]):[])],lo=Math.min(...all),hi=Math.max(...all),rg=hi-lo||1;
-  const W=340,H=170,P=8,X=i=>P+i*(W-2*P)/Math.max(1,ds.length-1),Y=v=>H-P-(v-lo)/rg*(H-2*P);
-  const line=(f,c)=>`<polyline fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" points="${ds.map((d,i)=>X(i).toFixed(1)+','+Y(f(d)).toFixed(1)).join(' ')}"/>`;
-  const mn=v=>nf.format(v/1e6)+' млн';
-  const dt=d=>d.slice(8)+'.'+d.slice(5,7);
-  const last=ds[ds.length-1],diff=B?HI.VT[last]-B[last]:0;
-  return `<div class="seg">${[['1m','1М'],['3m','3М'],['6m','6М'],['ytd','С нач. года'],['1y','1 год']].map(x=>`<button data-h="${x[0]}" aria-pressed="${HP===x[0]}">${x[1]}</button>`).join('')}</div>
-  <div class="card"><div class="item"><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="График капитала" style="display:block">${B?line(d=>B[d],'#E0A030'):''}${line(d=>HI.VT[d],'var(--up)')}</svg>
-  <div class="top sub"><span>${dt(ds[0])}</span><span>${mn(lo)} — ${mn(hi)}</span><span>${dt(last)}</span></div>
-  <div class="top" style="margin-top:8px"><span><span style="color:var(--up)">●</span> Капитал</span><b>${m(HI.VT[last])}</b></div>
-  ${B?`<div class="top"><span><span style="color:#E0A030">●</span> ${HI.proxy?'Фонд на индекс Мосбиржи':'IMOEX'} при тех же вложениях</span><b>${m(B[last])}</b></div>
-  <div class="top"><span>${diff>=0?'Портфель обгоняет индекс':'Портфель отстаёт от индекса'}</span><b class="${cls(diff)}">${s(diff)}</b></div>`:'<div class="sub" style="margin-top:6px">Данные индекса Мосбиржи получить не удалось.</div>'}</div></div>
-  <div class="sub" style="margin-top:8px">Только счета Т-Банка, без Freedom. История восстановлена по операциям и ценам закрытия, это оценка${HI.anom?` (найдено расхождений: ${HI.anom}, возможно, из-за переводов бумаг или сплитов)`:''}.</div>`;
+  return HI.dates.filter(d=>d>=d0);
 }
+const periodSeg=()=>`<div class="seg">${[['1m','1М'],['3m','3М'],['6m','6М'],['ytd','С нач. года'],['1y','1 год']].map(x=>`<button data-h="${x[0]}" aria-pressed="${HP===x[0]}">${x[1]}</button>`).join('')}</div>`;
+const mln=v=>nf.format(v/1e6)+' млн';
+function histCard(){
+  if(!HI)return `<div class="card"><div class="item sub">${HST==='err'?esc('Не удалось построить историю: '+HERR):'Строю историю по операциям и ценам закрытия. При первом запуске это занимает до минуты.'}</div></div>`;
+  const ds=periodDates();
+  if(ds.length<2)return periodSeg()+'<div class="card"><div class="item sub">За этот период ещё мало данных.</div></div>';
+  const frOn=ST.frOn!==false&&!!HI.VF,bm=!!ST.bm&&!!HI.IM,B=bm?benchSeries(ds):null;
+  const S=[{c:'var(--up)',l:'Капитал',f:capAt}];
+  if(B)S.push({c:'#E0A030',l:HI.proxy?'Фонд на индекс Мосбиржи':'IMOEX',f:d=>B[d]});
+  const last=ds[ds.length-1],diff=B?capAt(last)-B[last]:0;
+  const tg=[];
+  if(HI.IM)tg.push(`<button data-bm="1" aria-pressed="${!!ST.bm}">Сравнить с IMOEX</button>`);
+  if(HI.VF)tg.push(`<button data-fo="1" aria-pressed="${frOn}">Включить Freedom</button>`);
+  return periodSeg()+(tg.length?`<div class="seg">${tg.join('')}</div>`:'')+
+  `<div class="card"><div class="item">${lineChart('hc',ds,S,mln,v=>m(v))}
+  ${B?`<div class="top" style="margin-top:8px"><span>${diff>=0?'Портфель обгоняет индекс':'Портфель отстаёт от индекса'}</span><b class="${cls(diff)}">${s(diff)}</b></div>`:''}</div></div>
+  <div class="sub" style="margin-top:8px">Коснитесь графика, чтобы увидеть значения. ${frOn?'С учётом Freedom.':'Только Т-Банк.'} История восстановлена по операциям и ценам закрытия, это оценка${HI.anom?` (найдено расхождений: ${HI.anom}, возможно, из-за переводов бумаг или сплитов)`:''}.${!HI.VF&&FR?' Для истории Freedom загрузите отчёт заново.':''}</div>`;
+}
+function frChart(){
+  if(!FR||!FR.tr2)return '<div class="card"><div class="item sub">Для истории Freedom загрузите отчёт заново: кнопка внизу экрана.</div></div>';
+  if(!HI||!HI.VFu)return `<div class="card"><div class="item sub">${HST==='err'?esc(HERR):'Строю историю…'}</div></div>`;
+  const ds=periodDates();
+  if(ds.length<2)return periodSeg()+'<div class="card"><div class="item sub">За этот период ещё мало данных.</div></div>';
+  return periodSeg()+`<div class="card"><div class="item">${lineChart('hf',ds,[{c:'var(--up)',l:'Freedom',f:d=>HI.VFu[d]}],v=>nf.format(v)+' $',v=>m(v,'usd'))}</div></div><div class="sub" style="margin-top:8px">Коснитесь графика, чтобы увидеть значения. Деньги и сделки на дату отчёта, цены бумаг — биржевые.</div>`;
+}
+
 function xirr(cf){
   cf=cf.slice().sort((x,y)=>x.d<y.d?-1:1);
   if(cf.length<2||!cf.some(c=>c.v<0)||!cf.some(c=>c.v>0))return null;
@@ -858,7 +948,7 @@ function openFR(a){
   REPAINT=paint;paint();
 }
 
-lock();
+boot();
 </script>
 </body>
 </html>
