@@ -178,7 +178,7 @@ async function load(){
 }
 async function start(){
   app.innerHTML='<h1>Мой капитал</h1><div class="big" style="font-size:28px">Загружаю…</div>';
-  try{await load();view();enrich().then(n=>{if(n&&ov.hidden&&A.length)view()});loadOps().then(()=>{if(!A.length)return;if(ov.hidden)view();else if(REPAINT)REPAINT();return buildHistory()}).then(()=>{if(!A.length)return;if(ov.hidden)view();else if(REPAINT)REPAINT()});loadEvents().then(()=>{if(!A.length)return;if(ov.hidden)view();else if(REPAINT)REPAINT()})}catch(e){
+  try{await load();view();afterLoad()}catch(e){
     app.innerHTML=`<h1>Мой капитал</h1><div class="big" style="font-size:24px">Не удалось загрузить</div><p class="msg dn">${esc(e.message)}</p><button class="btn" id="rt">Повторить</button><button class="lnk" id="lk">Выйти</button>`;
     $('rt').onclick=start;$('lk').onclick=()=>doLock();
   }
@@ -218,6 +218,7 @@ function view(){
   <h2>Структура капитала</h2>${structCard(A.flatMap(holdings),'m',true,A.flatMap(classItems).filter(i=>i.k==='fut'),goItems(A))}
   <h2>Разбор прибыли</h2>${profitCard()}
   ${payoutsMain()}
+  <h2>Последние операции</h2>${opsList(allOps(),'m')}
   <h2>Среднегодовая доходность</h2>${xirrCard()}
   <button class="btn" id="fb" style="background:var(--card);color:var(--ink);border:1px solid var(--line)">Загрузить отчёт Freedom (JSON)</button><input type="file" id="fi" accept=".json,application/json" hidden>
   <button class="btn" id="rf">Обновить данные</button>
@@ -229,6 +230,7 @@ document.addEventListener('click',e=>{
   const p=e.target.closest('[data-p]');if(p){per=p.dataset.p;view();return}
   const hb=e.target.closest('[data-h]');if(hb){HP=hb.dataset.h;view();return}
   const bm=e.target.closest('[data-bm]');if(bm){ST.bm=!ST.bm;save();view();return}
+  const fl=e.target.closest('[data-f]');if(fl){const z=fl.dataset.f.split('|');OPF[z[0]]=z[1];if(ov.hidden)view();else if(REPAINT)REPAINT();return}
   const d=e.target.closest('[data-d]');if(d){const z=d.dataset.d.split('|');DIMS[z[0]]=z[1];if(ov.hidden)view();else if(REPAINT)REPAINT();return}
   const x=e.target.closest('[data-x]');if(x){EX[x.dataset.x]=!EX[x.dataset.x];if(ov.hidden)view();else if(REPAINT)REPAINT();return}
   const k=e.target.closest('[data-k]');if(k)openAcc(+k.dataset.k);
@@ -312,6 +314,7 @@ async function enrich(){
     const need=!ST.inf[u]||ST.inf[u].v!==2||ST.inf[u].bf===undefined||(t==='bond'&&ST.inf[u].nc===undefined)||(t==='futures'&&!FM[u]);
     if(need&&!TRIED[u]){TRIED[u]=1;todo.set(u,t)}
   }));
+  A.forEach(a=>((a.ops&&a.ops.R)||[]).forEach(o=>{if(o.u&&!ST.inf[o.u]&&!TRIED[o.u]&&!todo.has(o.u)&&/(^|_)(BUY|SELL)|DIVIDEND|COUPON|BOND_REP/.test(o.t)){TRIED[o.u]=1;todo.set(o.u,'share')}}));
   const list=[...todo.entries()];let i=0,n=0;
   const work=async()=>{while(i<list.length){const [u,t]=list[i++];
     try{
@@ -352,6 +355,7 @@ function openAcc(i){
     </div>
     <h2>Прибыль и операции</h2>${opsCard(a)}
     ${payoutsAcc(a)}
+    <h2>Последние операции</h2>${a.ops?opsList(a.ops.R,'o'+a.id):'<div class="card"><div class="item sub">Считаю операции…</div></div>'}
     <h2>Классы активов</h2>${classCard(itemsOf(a),a.v,'a'+a.id,false)}
     <h2>Структура</h2>${structCard(holdings(a),'a'+a.id,false,classItems(a).filter(i=>i.k==='fut'),goItems([a]))}
     <h2>Состав</h2><div class="card">${P.length?P.map(x=>`<div class="item"><div class="top"><span class="nm">${esc(nameOf(x.p))}</span><b>${m(x.val,x.c)}</b></div><div class="top sub"><span>${TYPE[x.p.instrumentType]||''} · ${nq.format(q(x.p.quantity))} шт.</span>${yieldHtml(x)}</div></div>`).join(''):'<div class="item sub">Позиций нет</div>'}</div>
@@ -597,8 +601,8 @@ function dimKey(dim,h){
 }
 const goFut=a=>(a.pos||[]).filter(x=>x.instrumentType==='futures').reduce((z,x)=>{const g=FM[x.instrumentUid];return z+(g?(q(x.quantity)>=0?g.b:g.s)*Math.abs(q(x.quantityLots)||q(x.quantity)):0)},0);
 const goItems=L=>L.filter(a=>!a.fr&&(a.pos||[]).some(x=>x.instrumentType==='futures')).map(a=>{
-  const f=a.fs||{},ma=a.ma||{};
-  const C=[['начальная маржа (данные брокера)',q(ma.startingMargin)],['заблокировано, лимиты вывода (данные брокера)',f.wb],['заблокировано под обеспечение (данные брокера)',f.wg],['заблокированные рубли (данные брокера)',f.blocked],['ГО по ставке биржи × контракты (может быть выше)',goFut(a)]].filter(c=>c[1]>0);
+  const f=a.fs||{},ma=a.ma||{},lock=(f.money!==undefined&&f.wm!==undefined)?f.money-f.wm:0;
+  const C=[['рубли на счёте минус доступно для вывода',lock],['заблокировано, лимиты вывода (данные брокера)',f.wb],['начальная маржа (данные брокера)',q(ma.startingMargin)],['заблокировано под обеспечение (данные брокера)',f.wg],['заблокированные рубли (данные брокера)',f.blocked],['ГО по ставке биржи × контракты (может быть выше)',goFut(a)]].filter(c=>c[1]>0);
   if(!C.length)return null;
   return {acc:a.name,v:C[0][1],src:C[0][0],alts:C.slice(1).map(c=>({src:c[0],v:c[1]}))};
 }).filter(Boolean);
@@ -829,6 +833,61 @@ function xirrCard(){
   withOps.forEach(a=>rows.push([a.name,xirrAcc(a)]));
   return `<div class="card">${rows.map(r=>`<div class="kv"><span>${esc(r[0])}</span><b>${r[1]}</b></div>`).join('')}</div><div class="sub" style="margin-top:8px">Среднегодовая доходность считается по датам внесений и выводов денег (как XIRR). Если на счёт переводились бумаги, а не деньги, или большая часть истории вне данных, значение может быть неточным.</div>`;
 }
+/* ---------- последние операции ---------- */
+const OPF={};
+const OPL=t=>{
+  if(/^BUY/.test(t))return ['Покупка','trade'];
+  if(/^SELL/.test(t))return ['Продажа','trade'];
+  if(t==='COUPON')return ['Купон','pay'];
+  if(t==='DIVIDEND')return ['Дивиденды','pay'];
+  if(/^BOND_REPAYMENT/.test(t))return ['Погашение','pay'];
+  if(t==='INPUT'||t==='INP_MULTI')return ['Пополнение','cash'];
+  if(t==='OUTPUT'||t==='OUT_MULTI')return ['Вывод','cash'];
+  if(/TAX/.test(t))return ['Налог','fee'];
+  if(/FEE/.test(t))return ['Комиссия','fee'];
+  if(/VARMARGIN/.test(t))return ['Вариационная маржа','fut'];
+  return [t.toLowerCase().replace(/_/g,' '),'other'];
+};
+const iname=o=>{const i=o.u?((ST.inf||{})[o.u]||{}):{};return i.n||o.n||''};
+function frOps(){
+  if(!FR)return [];
+  const o=[],T=FR.tr2||(FR.tr||[]).map(t=>({d:t.date,op:t.op,n:t.n,q:t.q,s:t.s,c:0,fx:false}));
+  T.forEach(t=>{if(t.fx)return;o.push({d:t.d,t:t.op==='buy'?'BUY':'SELL',n:t.n,q:t.q,p:t.op==='buy'?-t.s-t.c:t.s-t.c,c:'usd',acc:'Freedom'})});
+  (FR.cev||[]).forEach(e=>o.push({d:e.d,t:e.k==='tax'?'DIVIDEND_TAX':'DIVIDEND',n:e.n,q:0,p:e.usd,c:'usd',acc:'Freedom'}));
+  (FR.bank||[]).forEach(b=>o.push({d:b.date,t:b.usd>=0?'INPUT':'OUTPUT',n:'',q:0,p:b.usd,c:'usd',acc:'Freedom'}));
+  return o;
+}
+function allOps(){
+  const out=[];
+  A.forEach(a=>{if(a.fr||!a.ops)return;a.ops.R.forEach(o=>out.push(Object.assign({acc:a.name},o)))});
+  return out.concat(frOps());
+}
+function opsList(list,sc){
+  const f=OPF[sc]||'all',L=list.filter(o=>f==='all'||OPL(o.t)[1]===f).sort((x,y)=>x.d<y.d?1:x.d>y.d?-1:0);
+  const open=EX['opm:'+sc],rows=open?L.slice(0,60):L.slice(0,10);
+  const tabs=`<div class="seg">${[['all','Все'],['trade','Сделки'],['pay','Выплаты'],['cash','Деньги']].map(x=>`<button data-f="${sc}|${x[0]}" aria-pressed="${f===x[0]}">${x[1]}</button>`).join('')}</div>`;
+  const body=rows.map(o=>{
+    const l=OPL(o.t),nm=iname(o),trade=l[1]==='trade';
+    return `<div class="item"><div class="top"><span class="nm">${esc(l[0])}${nm?' · '+esc(nm):''}</span><b class="${cls(o.p)}">${s(o.p,o.c)}</b></div><div class="top sub"><span>${o.d.slice(8)}.${o.d.slice(5,7)}.${o.d.slice(0,4)}${trade&&o.q?' · '+nq.format(o.q)+' шт':''}${o.acc?' · '+esc(o.acc):''}</span><span></span></div></div>`;
+  }).join('');
+  const more=L.length>10?`<div class="item xr sub" data-x="opm:${sc}" style="text-align:center">${open?'Свернуть':'Показать ещё'}</div>`:'';
+  return tabs+`<div class="card">${body||'<div class="item sub">Операций нет</div>'}${more}</div>`;
+}
+function rerender(){
+  if(!A.length)return;
+  const ae=document.activeElement;
+  if(ae&&/INPUT|TEXTAREA/.test(ae.tagName)&&(app.contains(ae)||ov.contains(ae)))return;
+  if(ov.hidden)view();else if(REPAINT)REPAINT();
+}
+async function afterLoad(){
+  try{
+    enrich().then(n=>{if(n)rerender()}).catch(()=>{});
+    loadEvents().then(rerender).catch(()=>{});
+    await loadOps();rerender();
+    enrich().then(n=>{if(n)rerender()}).catch(()=>{});
+    await buildHistory();rerender();
+  }catch(e){}
+}
 /* ---------- Freedom: загрузка отчёта брокера (JSON) ---------- */
 async function loadFR(){FR=null;try{const b=localStorage.getItem('frd');if(b&&PIN)FR=JSON.parse(await unseal(b,PIN))}catch(e){}}
 function cbrRate(){
@@ -883,17 +942,19 @@ function addFR(){
 function parseFR(d){
   const num=x=>Number(x)||0,ac=d.account_at_end.account,ps=ac.positions_from_ts.ps,usd=(ps.acc||[]).find(x=>x.curr==='USD')||{};
   const ci=d.cash_in_outs||[],val=x=>num(x.value_usd!=null?x.value_usd:x.amount);
-  const bank=ci.filter(x=>x.type==='bank').map(x=>({date:String(x.datetime).slice(0,10),usd:val(x)}));
+  const bank=ci.filter(x=>x.type==='bank').map(x=>({date:String(x.datetime).slice(0,10),usd:val(x),c:String(x.currency)}));
   const divY={};let div=0,tax=0;
   ci.forEach(x=>{
     if(x.type==='dividend'||x.type==='dividend_reverted'){const y=String(x.datetime).slice(0,4);div+=val(x);divY[y]=(divY[y]||0)+val(x)}
     if(x.type==='tax'||x.type==='tax_reverted')tax+=val(x);
   });
   const tr=((d.trades&&d.trades.detailed)||[]).filter(t=>t.instr_nm&&t.instr_nm.indexOf('/')<0).map(t=>({date:t.short_date,op:t.operation,n:t.instr_nm,q:num(t.q),p:num(t.p),s:num(t.summ),pf:num(t.profit)}));
+  const tr2=((d.trades&&d.trades.detailed)||[]).filter(t=>t.short_date&&t.instr_nm).map(t=>({d:t.short_date,op:t.operation,n:String(t.instr_nm),q:num(t.q),p:num(t.p),s:num(t.summ),c:num(t.commission),pf:num(t.profit),fx:String(t.instr_nm).indexOf('/')>=0}));
+  const cev=ci.filter(x=>/^(dividend|dividend_reverted|tax|tax_reverted)$/.test(x.type)).map(x=>({d:String(x.datetime).slice(0,10),k:String(x.type).indexOf('tax')===0?'tax':'div',n:String(x.ticker||''),usd:val(x)}));
   return {asOf:String(d.date_end).slice(0,10),net:num(ac.net_assets),cash:num(usd.s),rate:num(usd.currval)||83,
     pos:(ps.pos||[]).filter(p=>num(p.q)>0).map(p=>({t:p.i,n:String(p.name||p.i).trim(),q:num(p.q),px:num(p.mkt_price),val:num(p.mval||p.posval),cost:num(p.open_bal),pf:num(p.profit),k:p.k})),
     bank,divY,div,tax,real:num(d.trades&&d.trades.prtotal&&d.trades.prtotal.USD),comm:num(d.commissions&&d.commissions.total&&d.commissions.total.USD),
-    inv:bank.filter(b=>b.usd>0).reduce((x,b)=>x+b.usd,0),out:-bank.filter(b=>b.usd<0).reduce((x,b)=>x+b.usd,0),tr};
+    inv:bank.filter(b=>b.usd>0).reduce((x,b)=>x+b.usd,0),out:-bank.filter(b=>b.usd<0).reduce((x,b)=>x+b.usd,0),tr,tr2,cev};
 }
 async function importFR(e){
   const f=e.target.files[0];if(!f)return;
@@ -932,7 +993,7 @@ function openFR(a){
     <h2>Структура</h2>${structCard(holdings(a),'a'+a.id,false,classItems(a).filter(i=>i.k==='fut'),goItems([a]))}
     <h2>Состав</h2><div class="card">${F.pos.length?F.pos.map(p=>`<div class="item"><div class="top"><span class="nm">${esc(p.n)}</span><b>${usd(p.val)}</b></div><div class="top sub"><span>${esc(p.t)} · ${nq.format(p.q)} шт.</span><span class="${cls(p.pf)}">${s(p.pf,'usd')}${p.cost?' · '+pc(p.pf/p.cost*100):''}</span></div></div>`).join(''):'<div class="item sub">Позиций нет</div>'}</div>
     <h2>Дивиденды по годам</h2><div class="card">${Object.keys(F.divY).sort().map(y=>`<div class="kv"><span>${y}</span><b class="up">${s(F.divY[y],'usd')}</b></div>`).join('')||'<div class="item sub">Нет данных</div>'}</div>
-    <h2>Последние сделки</h2><div class="card">${T.map(t=>`<div class="item"><div class="top"><span class="nm">${t.op==='buy'?'Покупка':'Продажа'} · ${esc(t.n)}</span><b>${usd(t.s)}</b></div><div class="top sub"><span>${dt(t.date)} · ${nq.format(t.q)} шт.</span><span class="${cls(t.pf)}">${t.pf?s(t.pf,'usd'):''}</span></div></div>`).join('')||'<div class="item sub">Нет данных</div>'}</div>
+    <h2>Последние операции</h2>${opsList(frOps(),'ofr')}
     <button class="btn" id="nw">Загрузить свежий отчёт</button>
     <h2>Цель</h2><div class="card">
      <div class="item">${g?`<div class="top"><b>${usd(a.v)} из ${usd(g)}</b><b>${gp}%</b></div><div class="bar"><b style="width:${gp}%"></b></div><div class="sub" style="margin-top:8px">Осталось ${usd(Math.max(0,g-a.v))}</div>`:'<div class="sub">Сумма цели не задана. Укажите её ниже.</div>'}</div>
