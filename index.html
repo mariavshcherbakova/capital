@@ -11,7 +11,10 @@
 *{box-sizing:border-box}
 html{scroll-padding-top:env(safe-area-inset-top,0px)}
 body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
-main{max-width:520px;margin:0 auto;padding:20px 16px 48px}
+main{max-width:520px;margin:0 auto;padding:20px 16px 110px}
+.tb{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 8px calc(env(safe-area-inset-bottom,0px) + 6px);z-index:10}
+.tb button{flex:1;border:0;background:none;color:var(--mute);font:600 13px -apple-system,"Segoe UI",Roboto,sans-serif;padding:10px 4px;cursor:pointer;border-radius:10px}
+.tb button[aria-pressed="true"]{color:var(--up);background:var(--bg)}
 h1{font-size:15px;font-weight:500;color:var(--mute);margin:8px 0 2px}
 h2{font-size:18px;font-weight:600;margin:32px 0 12px}
 .big{font-size:40px;font-weight:700;letter-spacing:-.03em;line-height:1.1;font-variant-numeric:tabular-nums}
@@ -54,6 +57,8 @@ textarea.in{resize:vertical}
 <body>
 <main id="app"></main>
 <div class="ov" id="ov" hidden></div>
+<nav id="tb" class="tb" hidden><button data-tab="cap" aria-pressed="true">Капитал</button><button data-tab="mix">Состав</button><button data-tab="evt">События</button><button data-tab="more">Ещё</button></nav>
+<input type="file" id="fi" accept=".json,application/json" hidden>
 <script>
 const BASE='https://invest-public-api.tbank.ru/rest/tinkoff.public.invest.api.contract.v1.';
 const $=id=>document.getElementById(id), app=$('app'), ov=$('ov');
@@ -79,7 +84,6 @@ async function seal(t,pin){const salt=crypto.getRandomValues(new Uint8Array(16))
 async function unseal(blob,pin){const o=JSON.parse(blob);return td.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:ub(o.i)},await dk(pin,ub(o.s)),ub(o.c)))}
 const getBlob=()=>{try{return localStorage.getItem('tok')}catch(e){return null}};
 
-let TAB='cap';
 function nav(on){const n=$('tb');if(!n)return;n.hidden=!on;n.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===TAB)))}
 const PINRE=/^\d{8}$/;
 const idbO=()=>new Promise((res,rej)=>{const r=indexedDB.open('capk',1);r.onupgradeneeded=()=>r.result.createObjectStore('k');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -99,6 +103,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 setInterval(()=>{if(TOKEN&&Date.now()-LAST>SESS)doLock()},30000);
 async function doLock(){TOKEN='';PIN='';FR=null;HI=null;HST='idle';A=[];DATA=[];await sessClear();lock()}
 async function boot(){
+  $('fi').onchange=importFR;
   try{const p=await sessLoad();if(p&&getBlob()){TOKEN=await unseal(getBlob(),p);PIN=p;activity();start();return}}catch(e){}
   lock();
 }
@@ -188,15 +193,17 @@ const gpct=(v,g)=>g?Math.min(100,Math.round(v/g*100)):0;
 const pv=a=>a.fr?(per==='all'?`<span class="${cls(a.pr)} sub">${s(a.pr,'usd')} оценка</span>`:`<span class="mute sub">нет данных</span>`):per==='day'?`<span class="${cls(a.d)} sub">${s(a.d)} · ${pc(a.dp)}</span>`:per==='all'?(a.ops?`<span class="${cls(profitOf(a))} sub">${s(profitOf(a))} · ${pc(profitOf(a)/(a.ops.T.inv||1)*100)}</span>`:`<span class="mute sub">считаю…</span>`):(a.hy?`<span class="${cls(a.hy.ytd)} sub">${s(a.hy.ytd)} с начала года</span>`:`<span class="mute sub">считаю…</span>`);
 
 /* ---------- экран капитала ---------- */
-function view(){
-  ov.hidden=true;
-  const tv=A.reduce((x,a)=>x+(a.rub||a.v),0),td=A.reduce((x,a)=>x+a.d,0),tdp=tv-td?td/(tv-td)*100:0;
-  const goal=ST.gT!=null?+ST.gT:5000000;
-  const ALLI=A.flatMap(itemsOf);
-  
-  
+/* ---------- вкладки ---------- */
+let TAB='cap';
+function redraw(){
+  if(!A.length)return;
+  const ae=document.activeElement;
+  if(ae&&/INPUT|TEXTAREA/.test(ae.tagName)&&(app.contains(ae)||ov.contains(ae)))return;
+  if(ov.hidden)view();else if(REPAINT)REPAINT();
+}
+function capHtml(tv,td,tdp,goal){
   const [ti,tf]=nf.format(tv).split(',');
-  app.innerHTML=`
+  return `
   <h1>Мой капитал</h1>
   <div class="big">${ti}<span class="mute" style="font-size:22px;font-weight:500">,${tf} ₽</span></div>
   <div class="sub" style="margin-top:6px">Цель: ${m(goal)} · ${gpct(tv,goal)}%</div>
@@ -213,28 +220,43 @@ function view(){
   <h2>Счета</h2>
   <div class="seg">${[['day','За день'],['year','С начала года'],['all','За всё время']].map(x=>`<button data-p="${x[0]}" aria-pressed="${x[0]===per}">${x[1]}</button>`).join('')}</div>
   <div class="card">${A.map((a,i)=>`<button class="row" data-k="${i}"><span class="l"><span class="nm" style="display:block">${esc(a.name)}</span></span><span class="r"><b>${m(a.v,a.c||'rub')}</b><br>${pv(a)}</span></button>`).join('')}</div>
-  <h2>Классы активов</h2>
-  ${classCard(ALLI,tv,'m',true)}
-  <h2>Структура капитала</h2>${structCard(A.flatMap(holdings),'m',true,A.flatMap(classItems).filter(i=>i.k==='fut'),goItems(A))}
-  <h2>Разбор прибыли</h2>${profitCard()}
-  ${payoutsMain()}
-  <h2>Последние операции</h2>${opsList(allOps(),'m')}
   <h2>Среднегодовая доходность</h2>${xirrCard()}
-  <button class="btn" id="fb" style="background:var(--card);color:var(--ink);border:1px solid var(--line)">Загрузить отчёт Freedom (JSON)</button><input type="file" id="fi" accept=".json,application/json" hidden>
-  <button class="btn" id="rf">Обновить данные</button>
-  <button class="lnk" id="lk">Заблокировать</button>
-  <p class="note">Прочерки появятся после подключения операций: «с начала года», прибыль в рублях, дивиденды. Счёт Freedom обновляется загрузкой отчёта брокера. Его данные в браузере тоже зашифрованы PIN-кодом.</p>`;
-  $('rf').onclick=start;$('lk').onclick=()=>doLock();bindChart('hc');$('fb').onclick=()=>$('fi').click();$('fi').onchange=importFR;
+  <h2>Разбор прибыли</h2>${profitCard()}
+  <button class="btn" id="rf">Обновить данные</button>`;
+}
+function mixHtml(tv){
+  const ALLI=A.flatMap(itemsOf);
+  return `<h1>Состав капитала</h1>
+  <h2>Классы активов</h2>${classCard(ALLI,tv,'m',true)}
+  <h2>Структура капитала</h2>${structCard(A.flatMap(holdings),'m',true,A.flatMap(classItems).filter(i=>i.k==='fut'),goItems(A))}`;
+}
+function evtHtml(){
+  return `<h1>События</h1>
+  <h2>Ближайшие события</h2>${eventsCard()}
+  <h2>Полученные выплаты</h2>${paidCard()}
+  <h2>Последние операции</h2>${opsList(allOps(),'m')}`;
+}
+function view(){
+  ov.hidden=true;nav(true);
+  const tv=A.reduce((x,a)=>x+(a.rub||a.v),0),td=A.reduce((x,a)=>x+a.d,0),tdp=tv-td?td/(tv-td)*100:0,goal=ST.gT!=null?+ST.gT:5000000;
+  app.innerHTML=TAB==='cap'?capHtml(tv,td,tdp,goal):TAB==='mix'?mixHtml(tv):TAB==='evt'?evtHtml():moreHtml();
+  if(TAB==='cap'){bindChart('hc');const r=$('rf');if(r)r.onclick=start}
+  else if(TAB==='evt')bindEvt();
+  else if(TAB==='more')bindMore();
 }
 document.addEventListener('click',e=>{
+  const tb=e.target.closest('[data-tab]');if(tb){TAB=tb.dataset.tab;view();window.scrollTo(0,0);return}
   const p=e.target.closest('[data-p]');if(p){per=p.dataset.p;view();return}
-  const hb=e.target.closest('[data-h]');if(hb){HP=hb.dataset.h;view();return}
-  const bm=e.target.closest('[data-bm]');if(bm){ST.bm=!ST.bm;save();view();return}
-  const fl=e.target.closest('[data-f]');if(fl){const z=fl.dataset.f.split('|');OPF[z[0]]=z[1];if(ov.hidden)view();else if(REPAINT)REPAINT();return}
-  const d=e.target.closest('[data-d]');if(d){const z=d.dataset.d.split('|');DIMS[z[0]]=z[1];if(ov.hidden)view();else if(REPAINT)REPAINT();return}
-  const x=e.target.closest('[data-x]');if(x){EX[x.dataset.x]=!EX[x.dataset.x];if(ov.hidden)view();else if(REPAINT)REPAINT();return}
+  const hb=e.target.closest('[data-h]');if(hb){HP=hb.dataset.h;redraw();return}
+  const bm=e.target.closest('[data-bm]');if(bm){ST.bm=!ST.bm;save();redraw();return}
+  const fo=e.target.closest('[data-fo]');if(fo){ST.frOn=ST.frOn===false;save();redraw();return}
+  const fl=e.target.closest('[data-f]');if(fl){const z=fl.dataset.f.split('|');OPF[z[0]]=z[1];redraw();return}
+  const dl=e.target.closest('[data-del]');if(dl){ST.me=(ST.me||[]).filter((_,i)=>i!==+dl.dataset.del);save();redraw();return}
+  const d=e.target.closest('[data-d]');if(d){const z=d.dataset.d.split('|');DIMS[z[0]]=z[1];redraw();return}
+  const x=e.target.closest('[data-x]');if(x){EX[x.dataset.x]=!EX[x.dataset.x];redraw();return}
   const k=e.target.closest('[data-k]');if(k)openAcc(+k.dataset.k);
 });
+
 
 /* ---------- экран счёта ---------- */
 async function loadNames(a){
@@ -371,7 +393,7 @@ function openAcc(i){
     $('nt').oninput=e=>{ST['n'+a.id]=e.target.value;save()};
   };
   REPAINT=paint;paint();
-  loadNames(a).then(()=>{if(!ov.hidden&&document.activeElement.id!=='nt')paint()});
+  loadNames(a).then(()=>{if(!ov.hidden&&(document.activeElement||{}).id!=='nt')paint()});
 }
 /* ---------- операции и прибыль ---------- */
 let OC={},OE={};
@@ -393,16 +415,19 @@ function sumOps(items){
   items.forEach(o=>{
     const t=String(o.type).replace('OPERATION_TYPE_',''),d=String(o.date).slice(0,10),pay=mv(o.payment);
     let k=null,val=pay;
-    if(t==='INPUT'||t==='INP_MULTI'){k='inv';val=Math.abs(pay)}
-    else if(t==='OUTPUT'||t==='OUT_MULTI'){k='out';val=Math.abs(pay)}
+    if(/^INPUT(?!_SEC)/.test(t)||t==='INP_MULTI'){k='inv';val=Math.abs(pay)}
+    else if(/^OUTPUT(?!_SEC)/.test(t)||t==='OUT_MULTI'){k='out';val=Math.abs(pay)}
+    else if(/^INPUT_SECURIT|SECURITY_IN/.test(t)){k='inv';val=Math.abs(pay)||Math.abs(mv(o.price))*(Number(o.quantityDone||o.quantity)||0)}
+    else if(/^OUTPUT_SECURIT|SECURITY_OUT/.test(t)){k='out';val=Math.abs(pay)||Math.abs(mv(o.price))*(Number(o.quantityDone||o.quantity)||0)}
     else if(/^SELL/.test(t)){k='real';val=mv(o.yield)}
     else if(t==='DIVIDEND')k='div';
     else if(t==='COUPON')k='coup';
     else if(/TAX/.test(t))k='tax';
     else if(/FEE/.test(t))k='fee';
     else if(/VARMARGIN/.test(t))k='vm';
+    if(k&&/SECURITIES/.test(t)&&!val)val=Math.abs(mv(o.price)*(Number(o.quantityDone||o.quantity)||0));
     if(k){T[k]+=val;if(d>=y)Y[k]+=val;if(k==='div'||k==='coup')EV.push({d,k,v:val,u:o.instrumentUid||''})}
-    if(d>=rs)R.push({d,t,u:o.instrumentUid||'',q:Number(o.quantityDone||o.quantity)||0,p:q(o.payment),c:String((o.payment&&o.payment.currency)||'rub').toLowerCase()});
+    if(d>=rs){const tr=k&&/SECUR/.test(t);R.push({d,t:tr?(k==='inv'?'INPUT_SECURITIES':'OUTPUT_SECURITIES'):t,u:o.instrumentUid||'',q:Number(o.quantityDone||o.quantity)||0,p:tr?0:q(o.payment),v:tr?(k==='inv'?val:-val):0,c:tr?'rub':String((o.payment&&o.payment.currency)||'rub').toLowerCase()})}
     if(k==='inv')FL.push({d,v:val});else if(k==='out')FL.push({d,v:-val});
   });
   return {T,Y,EV,R,FL,n:items.length};
@@ -451,19 +476,33 @@ function profCell(){
 let EVD={},EVR=false;
 const MN=['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 const fxOf=c=>{c=String(c||'rub').toLowerCase();return c==='rub'?1:(FXR[c.toUpperCase()]||FXR.USD||80)};
+const EVL={div:'Дивиденды',coup:'Купон',mat:'Погашение',call:'Оферта',conv:'Конвертация',man:'Событие'};
+const dmy=d=>d.slice(8)+'.'+d.slice(5,7)+'.'+d.slice(0,4);
 async function loadEvents(){
+  if(ST.evv!==2){ST.ev={};ST.evv=2}
   ST.ev=ST.ev||{};
   const now=Date.now(),from=new Date(now).toISOString(),to=new Date(now+365*864e5).toISOString(),held=new Map();
   A.forEach(a=>(a.pos||[]).forEach(x=>{if(x.instrumentUid&&(x.instrumentType==='share'||x.instrumentType==='bond'))held.set(x.instrumentUid,x.instrumentType)}));
   const todo=[];
   held.forEach((t,u)=>{const c=ST.ev[u];if(c&&now-c.t<432e5)EVD[u]=c.l;else todo.push([u,t])});
   let i=0,n=0;
+  const bk=x=>/CPN|COUPON/i.test(x.eventType)?'coup':/MTY|MATUR/i.test(x.eventType)?'mat':/CALL/i.test(x.eventType)?'call':/CONV/i.test(x.eventType)?'conv':'coup';
   const work=async()=>{while(i<todo.length){const [u,t]=todo[i++];
     try{
       let l=[];
-      if(t==='share'){const r=await api('InstrumentsService/GetDividends',{instrumentId:u,from,to});l=(r.dividends||[]).map(x=>({d:String(x.paymentDate||x.lastBuyDate||x.recordDate||'').slice(0,10),per:q(x.dividendNet),c:(x.dividendNet&&x.dividendNet.currency)||'rub',k:'div'}))}
-      else{const r=await api('InstrumentsService/GetBondCoupons',{instrumentId:u,from,to});l=(r.events||[]).map(x=>({d:String(x.couponDate||'').slice(0,10),per:q(x.payOneBond),c:(x.payOneBond&&x.payOneBond.currency)||'rub',k:'coup'}))}
-      l=l.filter(e=>e.d.length===10&&e.per>0);
+      if(t==='share'){
+        const r=await api('InstrumentsService/GetDividends',{instrumentId:u,from,to});
+        l=(r.dividends||[]).map(x=>({d:String(x.paymentDate||x.lastBuyDate||x.recordDate||'').slice(0,10),rd:String(x.recordDate||x.lastBuyDate||'').slice(0,10),per:q(x.dividendNet),c:(x.dividendNet&&x.dividendNet.currency)||'rub',k:'div'}));
+      }else{
+        try{
+          const r=await api('InstrumentsService/GetBondEvents',{instrumentId:u,from,to,type:'EVENT_TYPE_UNSPECIFIED'});
+          l=(r.events||[]).map(x=>({d:String(x.payDate||x.eventDate||x.couponDate||'').slice(0,10),per:q(x.payOneBond),c:(x.payOneBond&&x.payOneBond.currency)||'rub',k:bk(x)}));
+        }catch(e){
+          const r=await api('InstrumentsService/GetBondCoupons',{instrumentId:u,from,to});
+          l=(r.events||[]).map(x=>({d:String(x.couponDate||'').slice(0,10),per:q(x.payOneBond),c:(x.payOneBond&&x.payOneBond.currency)||'rub',k:'coup'}));
+        }
+      }
+      l=l.filter(e=>e.d.length===10&&(e.per>0||e.k==='call'||e.k==='conv'));
       EVD[u]=l;ST.ev[u]={t:now,l};n++;
     }catch(e){}
   }};
@@ -477,10 +516,32 @@ function upcoming(list){
   list.forEach(a=>(a.pos||[]).forEach(x=>{
     const L=EVD[x.instrumentUid],qn=q(x.quantity);
     if(!L||qn<=0)return;
-    L.forEach(e=>{if(e.d>=today&&e.d<=end)out.push({d:e.d,k:e.k,n:nameOf(x),acc:a.name,v:e.per*qn*fxOf(e.c)})});
+    L.forEach(e=>{if(e.d>=today&&e.d<=end)out.push({d:e.d,k:e.k,rd:e.rd||'',n:nameOf(x),acc:a.name,v:e.per*qn*fxOf(e.c)})});
   }));
   return out.sort((x,y)=>x.d<y.d?-1:1);
 }
+function upRow(e){
+  return `<div class="item"><div class="top"><span class="nm">${esc(e.n)}</span><b>${e.v?m(e.v):''}</b></div><div class="top sub"><span>${dmy(e.d)} · ${EVL[e.k]||e.k}${e.rd?' · реестр '+e.rd.slice(8)+'.'+e.rd.slice(5,7):''}${e.acc?' · '+esc(e.acc):''}</span><span>${e.k==='man'?`<span class="xr" data-del="${e.i}" style="color:var(--dn)">убрать</span>`:''}</span></div></div>`;
+}
+function upcomingRows(list,limit,key){
+  const open=EX[key],L=open?list:list.slice(0,limit);
+  const rows=L.map(upRow).join(''),more=list.length>limit?`<div class="item xr sub" data-x="${key}" style="text-align:center">${open?'Свернуть':'Показать все ('+list.length+')'}</div>`:'';
+  return rows+more||`<div class="item sub">${EVR?'Ближайших событий не найдено':'Загружаю календарь…'}</div>`;
+}
+function eventsCard(){
+  const up=upcoming(A.filter(a=>!a.fr)),man=(ST.me||[]).map((x,i)=>({d:x.d,k:'man',n:x.t,acc:'',v:0,i})),L=up.concat(man).sort((x,y)=>x.d<y.d?-1:1);
+  const inc=up.filter(e=>e.k==='div'||e.k==='coup').reduce((x,e)=>x+e.v,0);
+  return `<div class="card">${EVR&&inc?`<div class="kv"><span>Дивиденды и купоны за 12 месяцев</span><b>${m(inc)}</b></div>`:''}${upcomingRows(L,10,'evall')}</div>
+  <div class="card" style="margin-top:12px"><div class="item"><label class="sub" for="meD">Добавить событие вручную, например сплит</label><input class="in" id="meD" type="date"><input class="in" id="meT" type="text" placeholder="Например, сплит NVDA 1→10" autocomplete="off"><button class="btn" id="meB">Добавить</button></div></div>
+  <div class="sub" style="margin-top:8px">События берутся из данных брокера: дивиденды (после налога, с датой закрытия реестра), купоны, погашения и оферты. Сплиты и другие корпоративные действия брокер заранее не сообщает, их можно добавить вручную.</div>`;
+}
+function paidCard(){
+  const st=incomeStats(A),ms=st.M.map((v,i)=>({i,v})).filter(x=>x.v.div+x.v.coup>0);
+  return `<div class="card">${yearsChart(st.Y)}</div>
+  <h2>${st.cy}: по месяцам</h2><div class="card">${ms.map(x=>`<div class="kv"><span>${MN[x.i]}</span><b class="up">${s(x.v.div+x.v.coup)}</b></div>`).join('')||'<div class="item sub">В этом году выплат пока нет</div>'}</div>`;
+}
+function bindEvt(){const b=$('meB');if(b)b.onclick=()=>{const d=$('meD').value,t=$('meT').value.trim();if(!d||!t)return;ST.me=(ST.me||[]).concat([{d,t}]);save();view()}}
+
 function incomeStats(list){
   const Y={},cy=String(new Date().getFullYear()),M=Array.from({length:12},()=>({div:0,coup:0}));
   list.forEach(a=>{
@@ -495,29 +556,23 @@ function yearsChart(Y){
   const h=v=>Math.round(v/mx*100);
   return `<div class="yrs">${ys.map(y=>`<div><span>${Math.round((Y[y].div+Y[y].coup)/1000)}K</span><i style="height:${h(Y[y].coup)}px;background:#5B7DB1"></i><i style="height:${h(Y[y].div)}px;background:var(--up)"></i><span>${y}</span></div>`).join('')}</div><div class="sub" style="padding:4px 16px 12px">Зелёный — дивиденды, синий — купоны. Суммы до налогов.</div>`;
 }
-function upcomingRows(list,limit,key){
-  const all=list,open=EX[key],L=open?all:all.slice(0,limit);
-  const rows=L.map(e=>`<div class="item"><div class="top"><span class="nm">${esc(e.n)}</span><b>${m(e.v)}</b></div><div class="top sub"><span>${e.d.slice(8)}.${e.d.slice(5,7)}.${e.d.slice(0,4)} · ${e.k==='div'?'дивиденды':'купон'} · ${esc(e.acc)}</span><span></span></div></div>`).join('');
-  const more=all.length>limit?`<div class="item xr sub" data-x="${key}" style="text-align:center">${open?'Свернуть':'Показать все ('+all.length+')'}</div>`:'';
-  return rows+more||'<div class="item sub">'+(EVR?'Ближайших выплат не найдено':'Загружаю календарь…')+'</div>';
-}
-function payoutsMain(){
-  const st=incomeStats(A),up=upcoming(A.filter(a=>!a.fr)),tot=up.reduce((x,e)=>x+e.v,0);
-  const ms=st.M.map((v,i)=>({i,v})).filter(x=>x.v.div+x.v.coup>0);
-  return `<h2>Полученные выплаты</h2><div class="card">${yearsChart(st.Y)}</div>
-  <h2>${st.cy}: по месяцам</h2><div class="card">${ms.map(x=>`<div class="kv"><span>${MN[x.i]}</span><b class="up">${s(x.v.div+x.v.coup)}</b></div>`).join('')||'<div class="item sub">В этом году выплат пока нет</div>'}</div>
-  <h2>Ближайшие выплаты</h2><div class="card">${EVR&&up.length?`<div class="kv"><span>Ожидается за 12 месяцев</span><b>${m(tot)}</b></div>`:''}${upcomingRows(up,8,'evall')}</div>
-  <div class="sub" style="margin-top:8px">Календарь строится по данным брокера об объявленных выплатах. Дивиденды — после налога на 1 бумагу, купоны — до налога. Суммы приблизительные.</div>`;
-}
 function payoutsAcc(a){
   if(a.fr)return '';
-  const st=incomeStats([a]),up=upcoming([a]),ys=Object.keys(st.Y).sort().reverse(),tot=up.reduce((x,e)=>x+e.v,0);
+  const st=incomeStats([a]),up=upcoming([a]),ys=Object.keys(st.Y).sort().reverse(),tot=up.filter(e=>e.k==='div'||e.k==='coup').reduce((x,e)=>x+e.v,0);
   return `<h2>Выплаты</h2><div class="card">${a.ops?ys.map(y=>`<div class="kv"><span>Получено за ${y}</span><b class="up">${s(st.Y[y].div+st.Y[y].coup)}</b></div>`).join('')||'<div class="item sub">Выплат пока нет</div>':'<div class="item sub">Считаю операции…</div>'}
-  ${EVR&&up.length?`<div class="kv"><span>Ожидается за 12 месяцев</span><b>${m(tot)}</b></div>`:''}${upcomingRows(up,5,'ev'+a.id)}</div>`;
+  ${EVR&&tot?`<div class="kv"><span>Дивиденды и купоны за 12 месяцев</span><b>${m(tot)}</b></div>`:''}${upcomingRows(up,5,'ev'+a.id)}</div>`;
 }
+function moreHtml(){
+  return `<h1>Ещё</h1>
+  <h2>Данные</h2><div class="card"><div class="item"><button class="btn" id="fb">Загрузить отчёт Freedom (JSON)</button><div class="sub" style="margin-top:8px">${FR?'Загружен отчёт на '+dmy(FR.asOf)+'.':'Отчёт ещё не загружен.'}</div></div><div class="item"><button class="btn" id="rf">Обновить данные</button></div></div>
+  <h2>Безопасность</h2><div class="card"><div class="item sub">PIN из 8 цифр. Повторный ввод PIN не требуется 15 минут после последнего действия.</div><div class="item"><button class="btn" id="lk">Заблокировать</button></div></div>
+  <p class="note">Здесь появятся резервная копия и смена PIN.</p>`;
+}
+function bindMore(){$('fb').onclick=()=>$('fi').click();$('rf').onclick=start;$('lk').onclick=()=>doLock()}
+
 function passCell(tv){
   if(!EVR)return '<div><span>Пассивный доход, 12 мес.</span><b class="mute">считаю…</b></div>';
-  const f=upcoming(A.filter(a=>!a.fr)).reduce((x,e)=>x+e.v,0);
+  const f=upcoming(A.filter(a=>!a.fr)).filter(e=>e.k==='div'||e.k==='coup').reduce((x,e)=>x+e.v,0);
   return `<div><span>Пассивный доход, 12 мес.</span><b>${nf.format(tv?f/tv*100:0)}% · ${m(f)}</b></div>`;
 }
 const posYield=a=>{let ab=0,base=0;a.pos.forEach(x=>{if(x.instrumentType==='futures')return;const f=fxOf(x.currentPrice&&x.currentPrice.currency),v=q(x.quantity)*(q(x.currentPrice)+q(x.currentNkd))*f,y=q(x.expectedYield)*f;ab+=y;base+=v-y});return {ab,pct:base>0?ab/base*100:0}};
@@ -695,7 +750,7 @@ function accSeries(a,dates,CM,FXU){
   const out={};let k=0;const bad=new Set();
   for(let i=dates.length-1;i>=0;i--){
     const D=dates[i];
-    while(k<ops.length&&ops[k].d>D){const o=ops[k++];cash[o.c]=(cash[o.c]||0)-o.p;const dq=dqOf(o);if(dq&&o.u)qty[o.u]=(qty[o.u]||0)-dq}
+    while(k<ops.length&&ops[k].d>D){const o=ops[k++];if(!/SECURIT/.test(o.t))cash[o.c]=(cash[o.c]||0)-o.p;const dq=dqOf(o);if(dq&&o.u)qty[o.u]=(qty[o.u]||0)-dq}
     let v=0;
     for(const u in qty){const n=qty[u];if(!n)continue;if(n<-1e-6)bad.add(u);v+=n*money(u,D)}
     for(const c in cash)v+=cash[c]*fx(c,D);
@@ -838,6 +893,10 @@ const OPF={};
 const OPL=t=>{
   if(/^BUY/.test(t))return ['Покупка','trade'];
   if(/^SELL/.test(t))return ['Продажа','trade'];
+  if(/^INPUT_SECURIT|SECURITY_IN/.test(t))return ['Перевод бумаг (ввод)','cash'];
+  if(/^OUTPUT_SECURIT|SECURITY_OUT/.test(t))return ['Перевод бумаг (вывод)','cash'];
+  if(t==='INPUT_SECURITIES')return ['Перевод бумаг (поступление)','cash'];
+  if(t==='OUTPUT_SECURITIES')return ['Перевод бумаг (списание)','cash'];
   if(t==='COUPON')return ['Купон','pay'];
   if(t==='DIVIDEND')return ['Дивиденды','pay'];
   if(/^BOND_REPAYMENT/.test(t))return ['Погашение','pay'];
@@ -867,8 +926,8 @@ function opsList(list,sc){
   const open=EX['opm:'+sc],rows=open?L.slice(0,60):L.slice(0,10);
   const tabs=`<div class="seg">${[['all','Все'],['trade','Сделки'],['pay','Выплаты'],['cash','Деньги']].map(x=>`<button data-f="${sc}|${x[0]}" aria-pressed="${f===x[0]}">${x[1]}</button>`).join('')}</div>`;
   const body=rows.map(o=>{
-    const l=OPL(o.t),nm=iname(o),trade=l[1]==='trade';
-    return `<div class="item"><div class="top"><span class="nm">${esc(l[0])}${nm?' · '+esc(nm):''}</span><b class="${cls(o.p)}">${s(o.p,o.c)}</b></div><div class="top sub"><span>${o.d.slice(8)}.${o.d.slice(5,7)}.${o.d.slice(0,4)}${trade&&o.q?' · '+nq.format(o.q)+' шт':''}${o.acc?' · '+esc(o.acc):''}</span><span></span></div></div>`;
+    const l=OPL(o.t),nm=iname(o),trade=l[1]==='trade'||/SECURITIES/.test(o.t),am=o.p||o.v||0;
+    return `<div class="item"><div class="top"><span class="nm">${esc(l[0])}${nm?' · '+esc(nm):''}</span><b class="${cls(am)}">${s(am,o.c)}</b></div><div class="top sub"><span>${o.d.slice(8)}.${o.d.slice(5,7)}.${o.d.slice(0,4)}${trade&&o.q?' · '+nq.format(o.q)+' шт':''}${o.acc?' · '+esc(o.acc):''}</span><span></span></div></div>`;
   }).join('');
   const more=L.length>10?`<div class="item xr sub" data-x="opm:${sc}" style="text-align:center">${open?'Свернуть':'Показать ещё'}</div>`:'';
   return tabs+`<div class="card">${body||'<div class="item sub">Операций нет</div>'}${more}</div>`;
