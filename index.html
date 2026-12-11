@@ -209,14 +209,20 @@ function capHtml(tv,td,tdp,goal){
   return `
   <h1>Мой капитал</h1>
   <div class="big">${ti}<span class="mute" style="font-size:22px;font-weight:500">,${tf} ₽</span></div>
-  <div class="sub" style="margin-top:6px">Цель: ${m(goal)} · ${gpct(tv,goal)}%</div>
+  <div class="sub" style="margin-top:6px">Цель по счетам Т-Банка: ${m(goal)} · ${gpct(A.filter(a=>!a.fr).reduce((x,a)=>x+a.v,0),goal)}%</div>
   <div style="margin-top:10px;font-variant-numeric:tabular-nums">В Т-Банке: <b>${m(A.filter(a=>!a.fr).reduce((x,a)=>x+a.v,0))}</b></div>
   <div style="font-variant-numeric:tabular-nums">Во Freedom: <b>${FR?m(FR.net,'usd')+' ≈ '+m(FR.net*FR.rate):'отчёт не загружен'}</b></div>
   <div class="meta">
    <div><span>За день</span><b class="${cls(td)}">${s(td)} · ${pc(tdp)}</b></div>
    ${ytdCell()}
    ${passCell(tv)}
-   ${A.filter(a=>a.fs).map((a,_,L)=>{const f=classItems(a).filter(i=>i.k==='fut');return `<div><span>Фьючерс${L.length>1?' · '+esc(a.name):''}</span><b>${f.length?f.map(i=>nq.format(i.px)+' пт').join(' · '):'—'}${a.fs.wm!==undefined?` <span class="${a.fs.wm<0?'dn':'mute'}">(${m(a.fs.wm)})</span>`:''}</b></div>`}).join('')||'<div><span>Фьючерс</span><b class="mute">—</b></div>'}
+   ${A.filter(a=>a.fs).map((a,_,L)=>{const f=classItems(a).filter(i=>i.k==='fut');return `<div><span>Фьючерс${L.length>1?' · '+esc(a.name):''}</span><b>${f.length?f.map(i=>nq.format(i.px)+' пт').join(' · '):'—'}${(()=>{
+    const FU=a.pos.filter(x=>x.instrumentType==='futures'),ft=q(a.p.totalAmountFutures),W=FU.reduce((z,x)=>z+Math.abs(q(x.quantity))*q(x.currentPrice),0);
+    const L=FU.map(x=>{const qn=q(x.quantity),pr=q(x.currentPrice),fv=W>0?ft*Math.abs(qn)*pr/W:0,size=qn&&pr&&fv?fv/(Math.abs(qn)*pr):0,vm=q(x.varMargin);
+      if(size){const d=vm/(qn*size);return `<span class="${cls(d)}">${(d>0?'+':d<0?'−':'')+nq.format(Math.abs(d))} пт</span>`}
+      return `<span class="${cls(vm)}">${s(vm)}</span>`});
+    return L.length?' · с клиринга '+L.join(' · '):'';
+  })()}${a.fs.wm!==undefined?` <span class="${a.fs.wm<0?'dn':'mute'}">(${m(a.fs.wm)})</span>`:''}</b></div>`}).join('')||'<div><span>Фьючерс</span><b class="mute">—</b></div>'}
    <div><span>Обновлено</span><b>${upd}</b></div>
   </div>
   <h2>История капитала</h2>${histCard()}
