@@ -167,7 +167,10 @@ function goalFromName(n){
   return x?Number(x[1].replace(',','.'))*(/млн/i.test(x[2])?1e6:1e3):0;
 }
 async function load(){
-  const acc=((await api('UsersService/GetAccounts',{})).accounts||[]).filter(a=>!a.status||a.status==='ACCOUNT_STATUS_OPEN');
+  let all;
+  try{all=(await api('UsersService/GetAccounts',{status:'ACCOUNT_STATUS_ALL'})).accounts||[]}catch(e){all=(await api('UsersService/GetAccounts',{})).accounts||[]}
+  const acc=all.filter(a=>!a.status||a.status==='ACCOUNT_STATUS_OPEN');
+  CLOSED=all.filter(a=>a.status==='ACCOUNT_STATUS_CLOSED').map(a=>({id:a.id,name:a.name||a.id,closed:true,v:0,d:0,dp:0,ey:0,pos:[],p:{}}));
   DATA=await Promise.all(acc.map(async a=>({id:a.id,name:a.name||a.id,p:await api('OperationsService/GetPortfolio',{accountId:a.id,currency:'RUB'})})));
   A=DATA.map(x=>({id:x.id,name:x.name,p:x.p,v:q(x.p.totalAmountPortfolio),d:q(x.p.dailyYield),dp:q(x.p.dailyYieldRelative),ey:q(x.p.expectedYield),pos:x.p.positions||[]}));
   await Promise.all(A.map(async a=>{
@@ -396,7 +399,7 @@ function openAcc(i){
   loadNames(a).then(()=>{if(!ov.hidden&&(document.activeElement||{}).id!=='nt')paint()});
 }
 /* ---------- операции и прибыль ---------- */
-let OC={},OE={};
+let OC={},OE={},CLOSED=[];
 const profitOf=a=>a.ops?a.v+a.ops.T.out-a.ops.T.inv:0;
 const ytdOf=a=>{const y=a.ops.Y;return y.real+y.div+y.coup+y.vm+y.tax+y.fee};
 async function opsFor(a){
@@ -432,9 +435,9 @@ function sumOps(items){
   });
   return {T,Y,EV,R,FL,n:items.length};
 }
-function attachOps(){A.forEach(a=>{const c=OC[a.id];if(c&&!a.fr)a.ops=c.ops})}
+function attachOps(){A.concat(CLOSED).forEach(a=>{const c=OC[a.id];if(c&&!a.fr)a.ops=c.ops})}
 async function loadOps(){
-  const L=A.filter(a=>!a.fr&&!(OC[a.id]&&Date.now()-OC[a.id].t<6e5));
+  const L=A.concat(CLOSED).filter(a=>!a.fr&&!(OC[a.id]&&Date.now()-OC[a.id].t<6e5));
   await Promise.all(L.map(async a=>{
     try{const ops=sumOps(await opsFor(a));OC[a.id]={t:Date.now(),ops};delete OE[a.id]}
     catch(e){OE[a.id]=e.message}
@@ -443,9 +446,9 @@ async function loadOps(){
 }
 function totals(){
   const z=()=>({inv:0,out:0,real:0,div:0,coup:0,tax:0,fee:0,vm:0}),T=z(),Y=z();let profit=0,miss=0;
-  A.forEach(a=>{
+  A.concat(CLOSED).forEach(a=>{
     if(a.fr){const r=FR.rate;T.inv+=FR.inv*r;T.out+=FR.out*r;T.real+=FR.real*r;T.div+=FR.div*r;T.tax+=FR.tax*r;T.fee-=FR.comm*r;profit+=a.pr*r;return}
-    if(!a.ops){miss++;return}
+    if(!a.ops){if(!a.closed)miss++;return}
     for(const k in T){T[k]+=a.ops.T[k];Y[k]+=a.ops.Y[k]}
     profit+=profitOf(a);
   });
@@ -744,7 +747,7 @@ function accSeries(a,dates,CM,FXU){
     ref[u]={pm:q(x.currentPrice),cur:String((x.currentPrice&&x.currentPrice.currency)||'rub').toLowerCase(),c:px(CM[u],today),m:CM[u]};
   });
   const ops=a.ops.R.slice().sort((x,y)=>x.d<y.d?1:x.d>y.d?-1:0);
-  ops.forEach(o=>{if(o.u&&o.q&&!ref[o.u]&&o.p&&dqOf(o)){ref[o.u]={pm:Math.abs(o.p)/o.q,cur:o.c,c:px(CM[o.u],o.d),m:CM[o.u]}}});
+  ops.forEach(o=>{if(o.u&&o.q&&!ref[o.u]&&(o.p||o.v)&&dqOf(o)){ref[o.u]={pm:Math.abs(o.p||o.v)/o.q,cur:o.c,c:px(CM[o.u],o.d),m:CM[o.u]}}});
   const fx=(c,D)=>c==='rub'?1:(c==='usd'?(FXU?px(FXU,D):0):0)||(FXR[c.toUpperCase()]||(c==='usd'?(FXR.USD||80):80));
   const money=(u,D)=>{const r=ref[u];if(!r)return 0;const sc=r.m&&r.c?px(r.m,D)/r.c:1;return r.pm*sc*fx(r.cur,D)};
   const out={};let k=0;const bad=new Set();
@@ -759,7 +762,7 @@ function accSeries(a,dates,CM,FXU){
   return {out,anom:bad.size};
 }
 async function buildHistory(){
-  const acc=A.filter(a=>!a.fr&&a.ops&&a.ops.R);
+  const acc=A.concat(CLOSED).filter(a=>!a.fr&&a.ops&&a.ops.R);
   if(!acc.length||HST==='loading')return;
   HST='loading';
   try{
@@ -854,7 +857,7 @@ function histCard(){
   return periodSeg()+(tg.length?`<div class="seg">${tg.join('')}</div>`:'')+
   `<div class="card"><div class="item">${lineChart('hc',ds,S,mln,v=>m(v))}
   ${B?`<div class="top" style="margin-top:8px"><span>${diff>=0?'Портфель обгоняет индекс':'Портфель отстаёт от индекса'}</span><b class="${cls(diff)}">${s(diff)}</b></div>`:''}</div></div>
-  <div class="sub" style="margin-top:8px">Коснитесь графика, чтобы увидеть значения. ${frOn?'С учётом Freedom.':'Только Т-Банк.'} История восстановлена по операциям и ценам закрытия, это оценка${HI.anom?` (найдено расхождений: ${HI.anom}, возможно, из-за переводов бумаг или сплитов)`:''}.${!HI.VF&&FR?' Для истории Freedom загрузите отчёт заново.':''}</div>`;
+  <div class="sub" style="margin-top:8px">Коснитесь графика, чтобы увидеть значения. ${frOn?'С учётом Freedom.':'Только Т-Банк.'} История восстановлена по операциям и ценам закрытия, это оценка${CLOSED.some(a=>a.ops)?'. Учтены закрытые счета, переводы между своими счетами не считаются прибылью':''}${HI.anom?` (найдено расхождений: ${HI.anom}, возможно, из-за переводов бумаг или сплитов)`:''}.${!HI.VF&&FR?' Для истории Freedom загрузите отчёт заново.':''}</div>`;
 }
 function frChart(){
   if(!FR||!FR.tr2)return '<div class="card"><div class="item sub">Для истории Freedom загрузите отчёт заново: кнопка внизу экрана.</div></div>';
@@ -882,7 +885,7 @@ function xirrAcc(a){return a.ops?xirrOf(a.ops.FL,a.v):'—'}
 function xirrCard(){
   const tb=A.filter(a=>!a.fr),withOps=tb.filter(a=>a.ops),full=withOps.length===tb.length&&tb.length>0;
   const frF=FR?FR.bank.map(b=>({d:b.date,v:b.usd*FR.rate})):[];
-  const tbF=withOps.flatMap(a=>a.ops.FL),tbV=withOps.reduce((x,a)=>x+a.v,0),frV=FR?FR.net*FR.rate:0;
+  const tbF=withOps.concat(CLOSED.filter(a=>a.ops)).flatMap(a=>a.ops.FL),tbV=withOps.reduce((x,a)=>x+a.v,0),frV=FR?FR.net*FR.rate:0;
   const rows=[['Весь капитал',full?xirrOf(tbF.concat(frF),tbV+frV):'считаю…'],['Т-Банк',full?xirrOf(tbF,tbV):'считаю…']];
   if(FR)rows.push(['Freedom',xirrOf(frF,frV)]);
   withOps.forEach(a=>rows.push([a.name,xirrAcc(a)]));
