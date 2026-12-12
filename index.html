@@ -221,7 +221,7 @@ function capHtml(tv,td,tdp,goal){
     const L=FU.map(x=>{const qn=q(x.quantity),pr=q(x.currentPrice),fv=W>0?ft*Math.abs(qn)*pr/W:0,size=qn&&pr&&fv?fv/(Math.abs(qn)*pr):0,vm=q(x.varMargin);
       if(size){const d=vm/(qn*size);return `<span class="${cls(d)}">${(d>0?'+':d<0?'−':'')+nq.format(Math.abs(d))} пт</span>`}
       return `<span class="${cls(vm)}">${s(vm)}</span>`});
-    return L.length?' · с клиринга '+L.join(' · '):'';
+    return L.length?' · '+L.join(' · '):'';
   })()}${a.fs.wm!==undefined?` <span class="${a.fs.wm<0?'dn':'mute'}">(${m(a.fs.wm)})</span>`:''}</b></div>`}).join('')||'<div><span>Фьючерс</span><b class="mute">—</b></div>'}
    <div><span>Обновлено</span><b>${upd}</b></div>
   </div>
