@@ -249,12 +249,13 @@ function evtHtml(){
 function view(){
   ov.hidden=true;nav(true);
   const tv=A.reduce((x,a)=>x+(a.rub||a.v),0),td=A.reduce((x,a)=>x+a.d,0),tdp=tv-td?td/(tv-td)*100:0,goal=ST.gT!=null?+ST.gT:5000000;
-  app.innerHTML=TAB==='cap'?capHtml(tv,td,tdp,goal):TAB==='mix'?mixHtml(tv):TAB==='evt'?evtHtml():moreHtml();
+  app.innerHTML=(TAB==='more'?'':bkBanner())+(TAB==='cap'?capHtml(tv,td,tdp,goal):TAB==='mix'?mixHtml(tv):TAB==='evt'?evtHtml():moreHtml());
   if(TAB==='cap'){bindChart('hc');const r=$('rf');if(r)r.onclick=start}
   else if(TAB==='evt')bindEvt();
   else if(TAB==='more')bindMore();
 }
 document.addEventListener('click',e=>{
+  const sz=e.target.closest('[data-snz]');if(sz){ST.bkSnooze=Date.now()+7*864e5;save();view();return}
   const tb=e.target.closest('[data-tab]');if(tb){TAB=tb.dataset.tab;view();window.scrollTo(0,0);return}
   const p=e.target.closest('[data-p]');if(p){per=p.dataset.p;view();return}
   const hb=e.target.closest('[data-h]');if(hb){HP=hb.dataset.h;redraw();return}
@@ -573,7 +574,7 @@ function payoutsAcc(a){
   ${EVR&&tot?`<div class="kv"><span>Дивиденды и купоны за 12 месяцев</span><b>${m(tot)}</b></div>`:''}${upcomingRows(up,5,'ev'+a.id)}</div>`;
 }
 /* ---------- резервная копия и смена PIN ---------- */
-const BK_SKIP=['inf','ev','evv','cd','uid','im','fxu'];
+const BK_SKIP=['inf','ev','evv','cd','uid','im','fxu','bkAt','bkSnooze'];
 const pickST=()=>{const o={};Object.keys(ST).forEach(k=>{if(!BK_SKIP.includes(k))o[k]=ST[k]});return o};
 async function makeBackup(phrase){return 'CAPBK1:'+await seal(JSON.stringify({v:1,t:Date.now(),st:pickST(),fr:FR}),phrase)}
 async function readBackup(text,phrase){const x=String(text).trim();if(!x.startsWith('CAPBK1:'))throw new Error('format');return JSON.parse(await unseal(x.slice(7),phrase))}
@@ -596,6 +597,12 @@ async function changePin(){
     msg.textContent='PIN изменён.';
   }catch(e){msg.textContent='Не удалось сохранить новый PIN.'}
 }
+function bkBanner(){
+  const last=ST.bkAt||0;
+  if(last&&Date.now()-last<90*864e5)return '';
+  if(ST.bkSnooze&&Date.now()<ST.bkSnooze)return '';
+  return `<div class="card" style="margin-bottom:16px;border-color:var(--dn)"><div class="item"><b>Пора сохранить резервную копию</b><div class="sub" style="margin-top:4px">${last?'Последняя копия: '+dmy(iso(new Date(last)))+'.':'Копия ещё не делалась.'} Без неё цели и заметки пропадут, если очистить браузер или сменить телефон.</div><button class="btn" data-tab="more">Сохранить копию</button><button class="lnk" data-snz="1">Напомнить через неделю</button></div></div>`;
+}
 function moreHtml(){
   const ghost='background:var(--card);color:var(--ink);border:1px solid var(--line)';
   return `<h1>Ещё</h1>
@@ -604,6 +611,7 @@ function moreHtml(){
    <div class="item"><label class="sub" for="bkp">Фраза для шифрования копии (не короче 8 символов)</label><input class="in" id="bkp" type="password" autocomplete="off" autocapitalize="off"></div>
    <div class="item"><button class="btn" id="bkf" style="margin-top:0">Сохранить файлом</button><button class="btn" id="bkc" style="${ghost}">Скопировать текстом</button></div>
    <div class="item"><label class="sub" for="bkt">Восстановление: вставьте текст копии или выберите файл</label><textarea class="in" id="bkt" rows="3" placeholder="CAPBK1:…"></textarea><button class="btn" id="bki">Восстановить из текста</button><button class="btn" id="bkl" style="${ghost}">Выбрать файл копии</button></div>
+   <div class="item sub">${ST.bkAt?'Последняя копия: '+dmy(iso(new Date(ST.bkAt)))+'.':'Копия ещё не делалась.'} Напоминание появляется раз в 3 месяца.</div>
    <div class="item sub" id="bkm"></div></div>
   <p class="note">В копию входят цели, заметки, ручные события, настройки и данные отчёта Freedom. Токен и PIN в копию не входят: на новом устройстве сначала введите токен, затем загрузите копию. Копия зашифрована вашей фразой, без неё её не открыть. Фраза лучше другая, чем PIN.</p>
   <h2>Безопасность</h2><div class="card"><div class="item sub">PIN из 8 цифр. Повторный ввод PIN не требуется 15 минут после последнего действия.</div>
@@ -622,8 +630,9 @@ function bindMore(){
     const ph=phrase();if(!ph)return;
     try{
       const text=await makeBackup(ph),name='capital-backup-'+iso(new Date())+'.txt',file=new File([text],name,{type:'text/plain'});
-      try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});bm('Копия готова.');return}}catch(e){if(e&&e.name==='AbortError')return}
+      try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});ST.bkAt=Date.now();save();bm('Копия готова.');return}}catch(e){if(e&&e.name==='AbortError')return}
       const url=URL.createObjectURL(file),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
+      ST.bkAt=Date.now();save();
       bm('Файл сохранён. Если он не появился, воспользуйтесь кнопкой «Скопировать текстом».');
     }catch(e){bm('Не удалось создать копию.')}
   };
@@ -632,6 +641,7 @@ function bindMore(){
     try{
       const text=await makeBackup(ph);
       try{await navigator.clipboard.writeText(text)}catch(e){const t=$('bkt');t.value=text;t.select();document.execCommand('copy')}
+      ST.bkAt=Date.now();save();
       bm('Текст копии скопирован. Вставьте его в заметки или сообщение себе.');
     }catch(e){bm('Не удалось создать копию.')}
   };
