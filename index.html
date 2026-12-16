@@ -445,7 +445,33 @@ function sumOps(items){
     if(d>=rs){const tr=k&&(/SECUR/.test(t)||heur);R.push({d,t:tr?(k==='inv'?'INPUT_SECURITIES':'OUTPUT_SECURITIES'):t,u:o.instrumentUid||'',q:Number(o.quantityDone||o.quantity)||0,p:tr?0:q(o.payment),v:tr?(k==='inv'?val:-val):0,c:tr?'rub':String((o.payment&&o.payment.currency)||'rub').toLowerCase()})}
     if(k==='inv')FL.push({d,v:val});else if(k==='out')FL.push({d,v:-val});
   });
-  return {T,Y,EV,R,FL,OUT,O,n:items.length};
+  const XFER=[];
+  items.forEach(o=>{
+    const t=String(o.type).replace('OPERATION_TYPE_','');
+    if(t!=='INP_MULTI'&&t!=='OUT_MULTI')return;
+    const payment=o.payment||{},currency=String(payment.currency||'rub').toLowerCase();
+    const amount=Math.abs(q(payment));
+    if(!amount)return;
+    XFER.push({accountId:String(o.accountId||''),d:String(o.date||'').slice(0,10),t,
+      currency,amount,minor:Math.round(amount*100),used:false});
+  });
+  return {T,Y,EV,R,FL,OUT,O,XFER,n:items.length};
+}
+function internalTransfers(accounts){
+  const legs=[];
+  accounts.forEach(a=>(a.ops&&a.ops.XFER||[]).forEach(x=>legs.push({...x,accountId:String(a.id)})));
+  const ins=legs.filter(x=>x.t==='INP_MULTI').sort((a,b)=>a.d.localeCompare(b.d));
+  const outs=legs.filter(x=>x.t==='OUT_MULTI').sort((a,b)=>a.d.localeCompare(b.d));
+  const matched=[];
+  outs.forEach(o=>{
+    const od=Date.parse(o.d+'T00:00:00Z');
+    const candidate=ins.find(i=>!i.used&&i.accountId!==o.accountId&&i.currency===o.currency&&
+      i.minor===o.minor&&Math.abs(Date.parse(i.d+'T00:00:00Z')-od)<=3*864e5);
+    if(!candidate)return;
+    candidate.used=true;o.used=true;
+    matched.push({outAccount:o.accountId,inAccount:candidate.accountId,amount:o.amount,currency:o.currency});
+  });
+  return matched;
 }
 function attachOps(){A.concat(CLOSED).forEach(a=>{const c=OC[a.id];if(c&&!a.fr)a.ops=c.ops})}
 async function loadOps(){
@@ -458,13 +484,21 @@ async function loadOps(){
 }
 function totals(){
   const z=()=>({inv:0,out:0,real:0,div:0,coup:0,tax:0,fee:0,vm:0}),T=z(),Y=z();let profit=0,miss=0;
-  A.concat(CLOSED).forEach(a=>{
+  const accounts=A.concat(CLOSED),pairs=internalTransfers(accounts),internalIn={},internalOut={};
+  pairs.forEach(x=>{
+    const rub=x.amount*(x.currency==='rub'?1:(FXR[x.currency.toUpperCase()]||FXR.USD||80));
+    internalOut[x.outAccount]=(internalOut[x.outAccount]||0)+rub;
+    internalIn[x.inAccount]=(internalIn[x.inAccount]||0)+rub;
+  });
+  accounts.forEach(a=>{
     if(a.fr){const r=FR.rate;T.inv+=FR.inv*r;T.out+=FR.out*r;T.real+=FR.real*r;T.div+=FR.div*r;T.tax+=FR.tax*r;T.fee-=FR.comm*r;profit+=a.pr*r;return}
     if(!a.ops){if(!a.closed)miss++;return}
     for(const k in T){T[k]+=a.ops.T[k];Y[k]+=a.ops.Y[k]}
+    T.out-=internalOut[String(a.id)]||0;
+    T.inv-=internalIn[String(a.id)]||0;
     profit+=profitOf(a);
   });
-  return {T,Y,profit,miss};
+  return {T,Y,profit,miss,internalTransfers:pairs.length};
 }
 function opsRows(T,Y,profit,showY){
   const inc=T.div+T.coup,diff=profit-(T.real+inc+T.vm+T.tax+T.fee);
@@ -486,7 +520,7 @@ function opsCard(a){
 function profitCard(){
   const t=totals();
   if(t.miss&&!t.T.inv)return `<div class="card"><div class="item sub">Считаю операции…</div></div>`;
-  return `<div class="card">${opsRows(t.T,t.Y,t.profit,true)}</div>${t.miss?`<div class="sub" style="margin-top:8px">Операции загружены не по всем счетам (${t.miss}), итог неполный.</div>`:''}`;
+  return `<div class="card">${opsRows(t.T,t.Y,t.profit,true)}</div>${t.internalTransfers?`<div class="sub" style="margin-top:8px">Внутренние переводы между учтёнными счетами (${t.internalTransfers}) исключены из «Вложено» и «Выведено»; на общую прибыль они не влияют.</div>`:''}${t.miss?`<div class="sub" style="margin-top:8px">Операции загружены не по всем счетам (${t.miss}), итог неполный.</div>`:''}`;
 }
 function profCell(){
   const t=totals();
