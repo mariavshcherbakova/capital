@@ -423,7 +423,7 @@ async function opsFor(a){
   return items;
 }
 function sumOps(items){
-  const y=new Date().getFullYear()+'-01-01',z=()=>({inv:0,out:0,real:0,div:0,coup:0,tax:0,fee:0,vm:0}),T=z(),Y=z(),EV=[],R=[],FL=[],O={},rs=new Date(Date.now()-380*864e5).toISOString().slice(0,10);
+  const y=new Date().getFullYear()+'-01-01',z=()=>({inv:0,out:0,real:0,div:0,coup:0,tax:0,fee:0,vm:0}),T=z(),Y=z(),EV=[],R=[],FL=[],OUT=[],O={},rs=new Date(Date.now()-380*864e5).toISOString().slice(0,10);
   const mv=v=>{if(!v)return 0;const c=String(v.currency||'rub').toLowerCase();return q(v)*(c==='rub'?1:(FXR[c.toUpperCase()]||FXR.USD||80))};
   items.forEach(o=>{
     const t=String(o.type).replace('OPERATION_TYPE_',''),d=String(o.date).slice(0,10),pay=mv(o.payment),nm=String(o.name||'')+' '+String(o.description||'');
@@ -441,11 +441,11 @@ function sumOps(items){
     else if(!/^(BUY|SELL)/.test(t)&&o.instrumentUid&&/перевод|transfer/i.test(nm)&&pay){heur=true;k=pay>0?'inv':'out';val=Math.abs(pay)||Math.abs(mv(o.price))*(Number(o.quantityDone||o.quantity)||0)}
     if(k&&/SECURITIES/.test(t)&&!val)val=Math.abs(mv(o.price)*(Number(o.quantityDone||o.quantity)||0));
     if(!k){const e=O[t]||(O[t]={n:0,s:0});e.n++;e.s+=pay}
-    if(k){T[k]+=val;if(d>=y)Y[k]+=val;if(k==='div'||k==='coup')EV.push({d,k,v:val,u:o.instrumentUid||''})}
+    if(k){T[k]+=val;if(d>=y)Y[k]+=val;if(k==='div'||k==='coup')EV.push({d,k,v:val,u:o.instrumentUid||''});if(k==='out')OUT.push({d,t,n:String(o.name||''),desc:String(o.description||''),u:o.instrumentUid||'',q:Number(o.quantityDone||o.quantity)||0,price:mv(o.price),c:String((o.payment&&o.payment.currency)||'rub').toLowerCase(),v:val})}
     if(d>=rs){const tr=k&&(/SECUR/.test(t)||heur);R.push({d,t:tr?(k==='inv'?'INPUT_SECURITIES':'OUTPUT_SECURITIES'):t,u:o.instrumentUid||'',q:Number(o.quantityDone||o.quantity)||0,p:tr?0:q(o.payment),v:tr?(k==='inv'?val:-val):0,c:tr?'rub':String((o.payment&&o.payment.currency)||'rub').toLowerCase()})}
     if(k==='inv')FL.push({d,v:val});else if(k==='out')FL.push({d,v:-val});
   });
-  return {T,Y,EV,R,FL,O,n:items.length};
+  return {T,Y,EV,R,FL,OUT,O,n:items.length};
 }
 function attachOps(){A.concat(CLOSED).forEach(a=>{const c=OC[a.id];if(c&&!a.fr)a.ops=c.ops})}
 async function loadOps(){
@@ -473,9 +473,15 @@ function opsRows(T,Y,profit,showY){
    +`<div class="kv"><span>Прибыль за всё время</span><b class="${cls(profit)}">${s(profit)}${T.inv?' · '+pc(profit/T.inv*100):''}</b></div>`
    +kv('Разница цены активов',diff)+kv('Прибыль от продаж',T.real,Y.real)+kv('Получено начислений',inc,Y.div+Y.coup)+kv('Налоги',T.tax,Y.tax)+kv('Комиссии',T.fee,Y.fee)+(T.vm?kv('Вариационная маржа',T.vm,Y.vm):'');
 }
+function outgoingDiag(ops){
+  const L=ops.OUT||[];if(!L.length)return '<div class="sub" style="margin-top:8px">Операций, попавших в «Выведено», не найдено.</div>';
+  const groups={};L.forEach(o=>{const k=/SECUR|SECURITY_OUT/.test(o.t)?'Списание ценных бумаг':(/transfer|перевод/i.test(o.n+' '+o.desc)?'Перевод по описанию':'Денежный вывод');groups[k]=(groups[k]||0)+o.v});
+  const rows=L.slice().sort((a,b)=>b.d.localeCompare(a.d)).slice(0,100);
+  return `<details class="sub" style="margin-top:10px"><summary style="cursor:pointer;font-weight:600">Из чего сложилось «Выведено»: ${L.length} операций</summary><div style="margin-top:8px">${Object.entries(groups).map(([k,v])=>`<div class="kv"><span>${k}</span><b>${m(v)}</b></div>`).join('')}<div class="sub" style="margin:8px 0">Ниже — последние ${rows.length} операций из ${L.length}. Суммы рассчитаны той же логикой, что и показатель «Выведено».</div>${rows.map(o=>`<div class="item"><div class="top"><span>${esc(o.d)} · ${esc(o.t)}</span><b>${m(o.v)}</b></div><div class="sub">${esc(o.n||o.desc||'Без названия')}${o.q?` · ${nq.format(o.q)} шт.`:''}${o.u?` · UID ${esc(o.u.slice(0,12))}…`:''}</div></div>`).join('')}</div></details>`;
+}
 function opsCard(a){
   if(!a.ops)return `<div class="card"><div class="item sub">${esc(OE[a.id]||'Считаю операции…')}</div></div>`;
-  return `<div class="card">${opsRows(a.ops.T,a.ops.Y,profitOf(a),true)}</div><div class="sub" style="margin-top:8px">Прибыль = стоимость сейчас + выведено − вложено. «Разница цены активов» — остаток, не объяснённый продажами, начислениями, налогами и комиссиями. Суммы в валюте пересчитаны по курсу ЦБ на сегодня. «Год» — с 1 января.</div>${a.ops.IMP?`<div class="sub" style="margin-top:8px">В счёт поступили бумаги или деньги на ${m(a.ops.IMP.v)} (около ${dmy(a.ops.IMP.d)}), которых нет в списке операций брокера. Приложение определило их по остаткам и учло как вложение, а не как прибыль.</div>`:''}${diagOps(a.ops)}`;
+  return `<div class="card">${opsRows(a.ops.T,a.ops.Y,profitOf(a),true)}</div><div class="sub" style="margin-top:8px">Прибыль = стоимость сейчас + выведено − вложено. «Разница цены активов» — остаток, не объяснённый продажами, начислениями, налогами и комиссиями. Суммы в валюте пересчитаны по курсу ЦБ на сегодня. «Год» — с 1 января.</div>${a.ops.IMP?`<div class="sub" style="margin-top:8px">В счёт поступили бумаги или деньги на ${m(a.ops.IMP.v)} (около ${dmy(a.ops.IMP.d)}), которых нет в списке операций брокера. Приложение определило их по остаткам и учло как вложение, а не как прибыль.</div>`:''}${diagOps(a.ops)}${outgoingDiag(a.ops)}`;
 }
 function profitCard(){
   const t=totals();
@@ -715,6 +721,18 @@ function sectorOf(h){
   if(RX.energy.test(s0))return 'Энергетика';
   return h.known?'Прочее':'Не определено';
 }
+// Известные тикеры выделенных заблокированных частей фондов Т-Капитала.
+// Это отдельные позиции, возникшие при разделении исходных фондов из-за блокировок.
+// Не обнуляем их стоимость и не меняем расчёт прибыли: используем тикер только
+// для классификации позиции в разделе «Ограничения».
+const BLOCKED_SPLITS={
+  TUSD2:{parent:'TUSD',label:'выделенная заблокированная часть TUSD'},
+  TEUR2:{parent:'TEUR',label:'выделенная заблокированная часть TEUR'},
+  TSPX2:{parent:'TSPX',label:'выделенная заблокированная часть TSPX'},
+  TECH2:{parent:'TECH',label:'выделенная заблокированная часть TECH'},
+  TBIO2:{parent:'TBIO',label:'выделенная заблокированная часть TBIO'},
+  TIPO2:{parent:'TIPO',label:'выделенная заблокированная часть TIPO'}
+};
 function holdings(a){
   const out=[];
   if(a.fr){
@@ -735,8 +753,9 @@ function holdings(a){
       cr=CRCUR[code]||'';
     }
     if(t==='bond'&&((i.nc&&i.nc.toUpperCase()!=='RUB')||USD_BONDS.includes(String(x.ticker||''))))code=(i.nc&&i.nc.toUpperCase()!=='RUB'?i.nc:'USD').toUpperCase();
-    const why=/заблокиров/i.test(a.name)&&t!=='currency'?'на счёте «'+a.name+'»':(x.blocked===true||i.bf)?'заблокирована брокером или биржей':((t==='share'||t==='etf')&&((i.cr&&i.cr!=='RU')||(!i.cr&&code!=='RUB')))?'иностранная бумага, риск ограничений':'';
-    out.push({n,tk:x.ticker||'',u:x.instrumentUid,acc:a.name,v,blk:!!why,why,t,cur:code,cr,crn:i.crn||'',sec:i.sec||'',known:!!i.v});
+    const ticker=String(x.ticker||'').toUpperCase(),split=BLOCKED_SPLITS[ticker];
+    const why=split?split.label:(/заблокиров/i.test(a.name)&&t!=='currency'?'на счёте «'+a.name+'»':(x.blocked===true||i.bf)?'заблокирована брокером или биржей':((t==='share'||t==='etf')&&((i.cr&&i.cr!=='RU')||(!i.cr&&code!=='RUB'))?'иностранная бумага, риск ограничений':''));
+    out.push({n,tk:x.ticker||'',u:x.instrumentUid,acc:a.name,v,blk:!!why,why,split:split||null,t,cur:code,cr,crn:i.crn||'',sec:i.sec||'',known:!!i.v});
   });
   return out;
 }
@@ -767,7 +786,7 @@ function structCard(items,sc,showAcc,fut,goL){
       const list=open?r[2].map(i=>`<div class="mem"><span>${esc(i.n)}</span><span>${m(i.v)} · ${nf.format(base?i.v/base*100:0)}%</span></div>`).join(''):'';
       return `<div class="item${r[2].length?' xr':''}"${r[2].length?` data-x="${esc(key)}"`:''}><div class="top"><span>${r[2].length?(open?'▾':'▸')+' ':''}${r[0]}</span><b>${m(r[1])}</b></div><div class="top sub"><span>${nf.format(p)}%</span><span></span></div><div class="bar"><b style="width:${Math.max(Math.min(p,100),.5)}%"></b></div>${list}</div>`;
     }).join('');
-    return `${tabs}<div class="card">${body2}</div><div class="sub" style="margin-top:8px">Заблокировано и с риском ограничений — все бумаги счёта «Заблокированное», бумаги, заблокированные брокером или биржей, и иностранные бумаги, которые могут оказаться недоступными. Под фьючерсы — гарантийное обеспечение (ГО), которое биржа удерживает по открытым позициям. Ликвидная часть — всё остальное.</div>`;
+    return `${tabs}<div class="card">${body2}</div><div class="sub" style="margin-top:8px">Заблокировано и с риском ограничений — все бумаги счёта «Заблокированное», бумаги, заблокированные брокером или биржей, выделенные части фондов (TUSD2, TEUR2, TSPX2, TECH2, TBIO2 и TIPO2), и иностранные бумаги, которые могут оказаться недоступными. Выделенные части учитываются по фактической оценке брокера как отдельные позиции. Под фьючерсы — гарантийное обеспечение (ГО), которое биржа удерживает по открытым позициям. Ликвидная часть — всё остальное.</div>`;
   }
   const body=rows.map(r=>{
     const p=base?r.v/base*100:0,key=sc+':d'+dim+':'+r.k,open=EX[key];
