@@ -715,6 +715,11 @@ function sectorOf(h){
   if(RX.energy.test(s0))return 'Энергетика';
   return h.known?'Прочее':'Не определено';
 }
+// Подтверждённые брокером выделенные заблокированные части фондов.
+// Такие тикеры — результат разделения исходной позиции, а не новая покупка.
+const BLOCKED_SPLITS={
+  TUSD2:{parent:'TUSD',label:'заблокированная часть фонда TUSD'}
+};
 function holdings(a){
   const out=[];
   if(a.fr){
@@ -735,8 +740,9 @@ function holdings(a){
       cr=CRCUR[code]||'';
     }
     if(t==='bond'&&((i.nc&&i.nc.toUpperCase()!=='RUB')||USD_BONDS.includes(String(x.ticker||''))))code=(i.nc&&i.nc.toUpperCase()!=='RUB'?i.nc:'USD').toUpperCase();
-    const why=/заблокиров/i.test(a.name)&&t!=='currency'?'на счёте «'+a.name+'»':(x.blocked===true||i.bf)?'заблокирована брокером или биржей':((t==='share'||t==='etf')&&((i.cr&&i.cr!=='RU')||(!i.cr&&code!=='RUB')))?'иностранная бумага, риск ограничений':'';
-    out.push({n,tk:x.ticker||'',u:x.instrumentUid,acc:a.name,v,blk:!!why,why,t,cur:code,cr,crn:i.crn||'',sec:i.sec||'',known:!!i.v});
+    const ticker=String(x.ticker||'').toUpperCase(),split=BLOCKED_SPLITS[ticker];
+    const why=split?split.label:(/заблокиров/i.test(a.name)&&t!=='currency'?'на счёте «'+a.name+'»':(x.blocked===true||i.bf)?'заблокирована брокером или биржей':((t==='share'||t==='etf')&&((i.cr&&i.cr!=='RU')||(!i.cr&&code!=='RUB'))?'иностранная бумага, риск ограничений':''));
+    out.push({n,tk:x.ticker||'',u:x.instrumentUid,acc:a.name,v,blk:!!why,why,split:split||null,t,cur:code,cr,crn:i.crn||'',sec:i.sec||'',known:!!i.v});
   });
   return out;
 }
@@ -767,7 +773,7 @@ function structCard(items,sc,showAcc,fut,goL){
       const list=open?r[2].map(i=>`<div class="mem"><span>${esc(i.n)}</span><span>${m(i.v)} · ${nf.format(base?i.v/base*100:0)}%</span></div>`).join(''):'';
       return `<div class="item${r[2].length?' xr':''}"${r[2].length?` data-x="${esc(key)}"`:''}><div class="top"><span>${r[2].length?(open?'▾':'▸')+' ':''}${r[0]}</span><b>${m(r[1])}</b></div><div class="top sub"><span>${nf.format(p)}%</span><span></span></div><div class="bar"><b style="width:${Math.max(Math.min(p,100),.5)}%"></b></div>${list}</div>`;
     }).join('');
-    return `${tabs}<div class="card">${body2}</div><div class="sub" style="margin-top:8px">Заблокировано и с риском ограничений — все бумаги счёта «Заблокированное», бумаги, заблокированные брокером или биржей, и иностранные бумаги, которые могут оказаться недоступными. Под фьючерсы — гарантийное обеспечение (ГО), которое биржа удерживает по открытым позициям. Ликвидная часть — всё остальное.</div>`;
+    return `${tabs}<div class="card">${body2}</div><div class="sub" style="margin-top:8px">Заблокировано и с риском ограничений — все бумаги счёта «Заблокированное», бумаги, заблокированные брокером или биржей, выделенные части фондов (например, TUSD2 — заблокированная часть TUSD), и иностранные бумаги, которые могут оказаться недоступными. Выделенная часть не считается новой покупкой; её стоимость учитывается только по фактической оценке брокера. Под фьючерсы — гарантийное обеспечение (ГО), которое биржа удерживает по открытым позициям. Ликвидная часть — всё остальное.</div>`;
   }
   const body=rows.map(r=>{
     const p=base?r.v/base*100:0,key=sc+':d'+dim+':'+r.k,open=EX[key];
