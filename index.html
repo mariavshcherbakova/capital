@@ -715,18 +715,6 @@ function sectorOf(h){
   if(RX.energy.test(s0))return 'Энергетика';
   return h.known?'Прочее':'Не определено';
 }
-// Известные тикеры выделенных заблокированных частей фондов Т-Капитала.
-// Это отдельные позиции, возникшие при разделении исходных фондов из-за блокировок.
-// Не обнуляем их стоимость и не меняем расчёт прибыли: используем тикер только
-// для классификации позиции в разделе «Ограничения».
-const BLOCKED_SPLITS={
-  TUSD2:{parent:'TUSD',label:'выделенная заблокированная часть TUSD'},
-  TEUR2:{parent:'TEUR',label:'выделенная заблокированная часть TEUR'},
-  TSPX2:{parent:'TSPX',label:'выделенная заблокированная часть TSPX'},
-  TECH2:{parent:'TECH',label:'выделенная заблокированная часть TECH'},
-  TBIO2:{parent:'TBIO',label:'выделенная заблокированная часть TBIO'},
-  TIPO2:{parent:'TIPO',label:'выделенная заблокированная часть TIPO'}
-};
 function holdings(a){
   const out=[];
   if(a.fr){
@@ -747,9 +735,8 @@ function holdings(a){
       cr=CRCUR[code]||'';
     }
     if(t==='bond'&&((i.nc&&i.nc.toUpperCase()!=='RUB')||USD_BONDS.includes(String(x.ticker||''))))code=(i.nc&&i.nc.toUpperCase()!=='RUB'?i.nc:'USD').toUpperCase();
-    const ticker=String(x.ticker||'').toUpperCase(),split=BLOCKED_SPLITS[ticker];
-    const why=split?split.label:(/заблокиров/i.test(a.name)&&t!=='currency'?'на счёте «'+a.name+'»':(x.blocked===true||i.bf)?'заблокирована брокером или биржей':((t==='share'||t==='etf')&&((i.cr&&i.cr!=='RU')||(!i.cr&&code!=='RUB'))?'иностранная бумага, риск ограничений':''));
-    out.push({n,tk:x.ticker||'',u:x.instrumentUid,acc:a.name,v,blk:!!why,why,split:split||null,t,cur:code,cr,crn:i.crn||'',sec:i.sec||'',known:!!i.v});
+    const why=/заблокиров/i.test(a.name)&&t!=='currency'?'на счёте «'+a.name+'»':(x.blocked===true||i.bf)?'заблокирована брокером или биржей':((t==='share'||t==='etf')&&((i.cr&&i.cr!=='RU')||(!i.cr&&code!=='RUB')))?'иностранная бумага, риск ограничений':'';
+    out.push({n,tk:x.ticker||'',u:x.instrumentUid,acc:a.name,v,blk:!!why,why,t,cur:code,cr,crn:i.crn||'',sec:i.sec||'',known:!!i.v});
   });
   return out;
 }
@@ -780,7 +767,7 @@ function structCard(items,sc,showAcc,fut,goL){
       const list=open?r[2].map(i=>`<div class="mem"><span>${esc(i.n)}</span><span>${m(i.v)} · ${nf.format(base?i.v/base*100:0)}%</span></div>`).join(''):'';
       return `<div class="item${r[2].length?' xr':''}"${r[2].length?` data-x="${esc(key)}"`:''}><div class="top"><span>${r[2].length?(open?'▾':'▸')+' ':''}${r[0]}</span><b>${m(r[1])}</b></div><div class="top sub"><span>${nf.format(p)}%</span><span></span></div><div class="bar"><b style="width:${Math.max(Math.min(p,100),.5)}%"></b></div>${list}</div>`;
     }).join('');
-    return `${tabs}<div class="card">${body2}</div><div class="sub" style="margin-top:8px">Заблокировано и с риском ограничений — все бумаги счёта «Заблокированное», бумаги, заблокированные брокером или биржей, выделенные части фондов (TUSD2, TEUR2, TSPX2, TECH2, TBIO2 и TIPO2), и иностранные бумаги, которые могут оказаться недоступными. Выделенные части учитываются по фактической оценке брокера как отдельные позиции. Под фьючерсы — гарантийное обеспечение (ГО), которое биржа удерживает по открытым позициям. Ликвидная часть — всё остальное.</div>`;
+    return `${tabs}<div class="card">${body2}</div><div class="sub" style="margin-top:8px">Заблокировано и с риском ограничений — все бумаги счёта «Заблокированное», бумаги, заблокированные брокером или биржей, и иностранные бумаги, которые могут оказаться недоступными. Под фьючерсы — гарантийное обеспечение (ГО), которое биржа удерживает по открытым позициям. Ликвидная часть — всё остальное.</div>`;
   }
   const body=rows.map(r=>{
     const p=base?r.v/base*100:0,key=sc+':d'+dim+':'+r.k,open=EX[key];
