@@ -261,6 +261,8 @@ document.addEventListener('click',e=>{
   const hb=e.target.closest('[data-h]');if(hb){HP=hb.dataset.h;redraw();return}
   const bm=e.target.closest('[data-bm]');if(bm){ST.bm=!ST.bm;save();redraw();return}
   const fo=e.target.closest('[data-fo]');if(fo){ST.frOn=ST.frOn===false;save();redraw();return}
+  const ma=e.target.closest('[data-madd]');if(ma){addManual(ma.dataset.madd);return}
+  const md=e.target.closest('[data-mdel]');if(md){delManual(md.dataset.mdel);return}
   const mo=e.target.closest('[data-m]');if(mo){OPN[mo.dataset.m]=(OPN[mo.dataset.m]||0)+1;redraw();return}
   const mr=e.target.closest('[data-mr]');if(mr){OPN[mr.dataset.mr]=0;redraw();return}
   const fl=e.target.closest('[data-f]');if(fl){const z=fl.dataset.f.split('|');OPF[z[0]]=z[1];redraw();return}
@@ -389,6 +391,7 @@ function openAcc(i){
      ${a.fs?[['Рубли на счёте',a.fs.money],['Заблокировано рублей',a.fs.blocked],['Доступно для вывода',a.fs.wm],['Заблокировано (лимиты вывода)',a.fs.wb],['Заблокировано под обеспечение',a.fs.wg],['Ликвидный портфель',ma&&q(ma.liquidPortfolio)],['Начальная маржа',ma&&q(ma.startingMargin)],['Минимальная маржа',ma&&q(ma.minimalMargin)]].filter(r=>r[1]!==undefined&&r[1]!==null&&r[1]!==false).map(r=>`<div class="kv"><span>${r[0]}</span><b class="${r[1]<0?'dn':''}">${m(r[1])}</b></div>`).join(''):''}
     </div>
     <h2>Прибыль и операции</h2>${opsCard(a)}
+    <h2>Ручные операции</h2>${manualCard(a)}
     ${payoutsAcc(a)}
     <h2>Последние операции</h2>${a.ops?opsList(a.ops.R,'o'+a.id):'<div class="card"><div class="item sub">Считаю операции…</div></div>'}
     <h2>Классы активов</h2>${classCard(itemsOf(a),a.v,'a'+a.id,false)}
@@ -413,109 +416,60 @@ let OC={},OE={},CLOSED=[];
 const profitOf=a=>a.ops?a.v+a.ops.T.out-a.ops.T.inv:0;
 const ytdOf=a=>{const y=a.ops.Y;return y.real+y.div+y.coup+y.vm+y.tax+y.fee};
 async function opsFor(a){
-  let cursor='',items=[],pages=0,truncated=false;
+  let cursor='',items=[];
   for(let g=0;g<60;g++){
-    pages=g+1;
     const r=await api('OperationsService/GetOperationsByCursor',{accountId:a.id,from:'2015-01-01T00:00:00Z',to:new Date().toISOString(),limit:1000,cursor,withoutCommissions:false,withoutTrades:true,withoutOvernights:false});
     items.push(...(r.items||[]).filter(o=>!/CANCEL|PROGRESS/.test(String(o.state||''))));
     if(!r.hasNext||!r.nextCursor)break;
-    if(g===59)truncated=true;
     cursor=r.nextCursor;
   }
-  items.truncated=truncated;items.pages=pages;
   return items;
 }
 function sumOps(items){
-  const y=new Date().getFullYear()+'-01-01',z=()=>({inv:0,out:0,real:0,div:0,coup:0,tax:0,fee:0,vm:0}),T=z(),Y=z(),EV=[],R=[],FL=[],IN=[],OUT=[],UN=[],O={},rs=new Date(Date.now()-380*864e5).toISOString().slice(0,10);
-  const mv=v=>{if(!v)return 0;const c=String(v.currency||'rub').toLowerCase();return q(v)*(c==='rub'?1:(FXR[c.toUpperCase()]||FXR.USD||80))};
-  // Сохраняем отдельную диагностику исходного ответа API до классификации операций.
-  const rawTypes={},rawInputs=[];let firstDate='',lastDate='';
+  const y=new Date().getFullYear()+'-01-01',z=()=>({inv:0,out:0,real:0,div:0,coup:0,tax:0,fee:0,vm:0}),T=z(),Y=z(),EV=[],R=[],FL=[],O={},rs=new Date(Date.now()-380*864e5).toISOString().slice(0,10);
+  const mv=(v,dd)=>{if(!v)return 0;const c=String(v.currency||'rub').toLowerCase();return q(v)*(c==='rub'?1:((dd&&ST.fxh&&ST.fxh[c.toUpperCase()+'|'+dd])||FXR[c.toUpperCase()]||FXR.USD||80))};
   items.forEach(o=>{
-    const typ=String(o.type||'').replace('OPERATION_TYPE_',''),dt=String(o.date||'').slice(0,10);
-    rawTypes[typ]=(rawTypes[typ]||0)+1;
-    if(dt&&(!firstDate||dt<firstDate))firstDate=dt;
-    if(dt&&(!lastDate||dt>lastDate))lastDate=dt;
-    if(/INPUT|INP|TRANSFER|TRANSFER_IN/i.test(typ)){
-      const p=o.payment||{},cur=String(p.currency||'rub').toLowerCase();
-      rawInputs.push({d:dt,t:typ,c:cur,v:q(p),n:String(o.name||o.description||''),u:o.id||o.operationId||''});
-    }
-  });
-  items.forEach(o=>{
-    const t=String(o.type).replace('OPERATION_TYPE_',''),d=String(o.date).slice(0,10),pay=mv(o.payment),nm=String(o.name||'')+' '+String(o.description||'');
+    const t=String(o.type).replace('OPERATION_TYPE_',''),d=String(o.date).slice(0,10),pay=mv(o.payment,d),nm=String(o.name||'')+' '+String(o.description||'');
     let k=null,val=pay,heur=false;
     if(/^INPUT(?!_SEC)/.test(t)||t==='INP_MULTI'){k='inv';val=Math.abs(pay)}
     else if(/^OUTPUT(?!_SEC)/.test(t)||t==='OUT_MULTI'){k='out';val=Math.abs(pay)}
-    else if(/^INPUT_SECURIT|SECURITY_IN/.test(t)){k='inv';val=Math.abs(pay)||Math.abs(mv(o.price))*(Number(o.quantityDone||o.quantity)||0)}
-    else if(/^OUTPUT_SECURIT|SECURITY_OUT/.test(t)){k='out';val=Math.abs(pay)||Math.abs(mv(o.price))*(Number(o.quantityDone||o.quantity)||0)}
-    else if(/^SELL/.test(t)){k='real';val=mv(o.yield)}
+    else if(/^INPUT_SECURIT|SECURITY_IN/.test(t)){k='inv';val=Math.abs(pay)||Math.abs(mv(o.price,d))*(Number(o.quantityDone||o.quantity)||0)}
+    else if(/^OUTPUT_SECURIT|SECURITY_OUT/.test(t)){k='out';val=Math.abs(pay)||Math.abs(mv(o.price,d))*(Number(o.quantityDone||o.quantity)||0)}
+    else if(/^SELL/.test(t)){k='real';val=mv(o.yield,d)}
     else if(t==='DIVIDEND')k='div';
     else if(t==='COUPON')k='coup';
     else if(/TAX/.test(t))k='tax';
     else if(/FEE/.test(t))k='fee';
     else if(/VARMARGIN/.test(t))k='vm';
-    else if(!/^(BUY|SELL)/.test(t)&&o.instrumentUid&&/перевод|transfer/i.test(nm)&&pay){heur=true;k=pay>0?'inv':'out';val=Math.abs(pay)||Math.abs(mv(o.price))*(Number(o.quantityDone||o.quantity)||0)}
-    if(k&&/SECURITIES/.test(t)&&!val)val=Math.abs(mv(o.price)*(Number(o.quantityDone||o.quantity)||0));
-    if(!k){const e=O[t]||(O[t]={n:0,s:0});e.n++;e.s+=pay;if(pay||o.instrumentUid)UN.push({d,t,n:String(o.name||''),desc:String(o.description||''),u:o.instrumentUid||'',q:Number(o.quantityDone||o.quantity)||0,c:String((o.payment&&o.payment.currency)||'rub').toLowerCase(),v:pay})}
-    if(k){T[k]+=val;if(d>=y)Y[k]+=val;if(k==='div'||k==='coup')EV.push({d,k,v:val,u:o.instrumentUid||''});if(k==='inv')IN.push({d,t,n:String(o.name||''),desc:String(o.description||''),u:o.instrumentUid||'',q:Number(o.quantityDone||o.quantity)||0,price:mv(o.price),c:String((o.payment&&o.payment.currency)||'rub').toLowerCase(),v:val});if(k==='out')OUT.push({d,t,n:String(o.name||''),desc:String(o.description||''),u:o.instrumentUid||'',q:Number(o.quantityDone||o.quantity)||0,price:mv(o.price),c:String((o.payment&&o.payment.currency)||'rub').toLowerCase(),v:val})}
+    else if(!/^(BUY|SELL)/.test(t)&&o.instrumentUid&&/перевод|transfer/i.test(nm)&&pay){heur=true;k=pay>0?'inv':'out';val=Math.abs(pay)||Math.abs(mv(o.price,d))*(Number(o.quantityDone||o.quantity)||0)}
+    if(k&&/SECURITIES/.test(t)&&!val)val=Math.abs(mv(o.price,d)*(Number(o.quantityDone||o.quantity)||0));
+    if(!k){const e=O[t]||(O[t]={n:0,s:0});e.n++;e.s+=pay}
+    if(k){T[k]+=val;if(d>=y)Y[k]+=val;if(k==='div'||k==='coup')EV.push({d,k,v:val,u:o.instrumentUid||''})}
     if(d>=rs){const tr=k&&(/SECUR/.test(t)||heur);R.push({d,t:tr?(k==='inv'?'INPUT_SECURITIES':'OUTPUT_SECURITIES'):t,u:o.instrumentUid||'',q:Number(o.quantityDone||o.quantity)||0,p:tr?0:q(o.payment),v:tr?(k==='inv'?val:-val):0,c:tr?'rub':String((o.payment&&o.payment.currency)||'rub').toLowerCase()})}
-    if(k==='inv')FL.push({d,v:val});else if(k==='out')FL.push({d,v:-val});
+    if(k==='inv'||k==='out'){const nc=String((o.payment&&o.payment.currency)||'rub').toUpperCase(),nv=Math.abs(q(o.payment));FL.push({d,v:k==='inv'?val:-val,c:nc,nv})}
   });
-  const XFER=[];
-  items.forEach(o=>{
-    const t=String(o.type).replace('OPERATION_TYPE_','');
-    if(t!=='INP_MULTI'&&t!=='OUT_MULTI')return;
-    const payment=o.payment||{},currency=String(payment.currency||'rub').toLowerCase();
-    const amount=Math.abs(q(payment));
-    if(!amount)return;
-    XFER.push({accountId:String(o.accountId||''),d:String(o.date||'').slice(0,10),t,
-      currency,amount,minor:Math.round(amount*100),used:false});
-  });
-  rawInputs.sort((a,b)=>a.d.localeCompare(b.d));
-  return {T,Y,EV,R,FL,IN,OUT,UN,O,XFER,n:items.length,truncated:!!items.truncated,pages:items.pages||0,
-    rawDiag:{firstDate,lastDate,types:rawTypes,inputs:rawInputs.slice(0,100)}};
+  return {T,Y,EV,R,FL,O,n:items.length};
 }
-function internalTransfers(accounts){
-  const legs=[];
-  accounts.forEach(a=>(a.ops&&a.ops.XFER||[]).forEach(x=>legs.push({...x,accountId:String(a.id)})));
-  const ins=legs.filter(x=>x.t==='INP_MULTI').sort((a,b)=>a.d.localeCompare(b.d));
-  const outs=legs.filter(x=>x.t==='OUT_MULTI').sort((a,b)=>a.d.localeCompare(b.d));
-  const matched=[];
-  outs.forEach(o=>{
-    const od=Date.parse(o.d+'T00:00:00Z');
-    const candidate=ins.find(i=>!i.used&&i.accountId!==o.accountId&&i.currency===o.currency&&
-      i.minor===o.minor&&Math.abs(Date.parse(i.d+'T00:00:00Z')-od)<=3*864e5);
-    if(!candidate)return;
-    candidate.used=true;o.used=true;
-    matched.push({outAccount:o.accountId,inAccount:candidate.accountId,amount:o.amount,currency:o.currency});
-  });
-  return matched;
-}
-function attachOps(){A.concat(CLOSED).forEach(a=>{const c=OC[a.id];if(c&&!a.fr)a.ops=c.ops})}
+function attachOps(){A.concat(CLOSED).forEach(a=>{const c=OC[a.id];if(c&&!a.fr){a.ops=c.ops;applyManual(a)}})}
 async function loadOps(){
+  seedManual();
   const L=A.concat(CLOSED).filter(a=>!a.fr&&!(OC[a.id]&&Date.now()-OC[a.id].t<6e5));
   await Promise.all(L.map(async a=>{
-    try{const ops=sumOps(await opsFor(a));OC[a.id]={t:Date.now(),ops};delete OE[a.id]}
+    try{const items=await opsFor(a);await prefetchFx(fxPairs(items));const ops=sumOps(items);OC[a.id]={t:Date.now(),ops};delete OE[a.id]}
     catch(e){OE[a.id]=e.message}
   }));
+  try{await prefetchFx(manualPairs())}catch(e){}
   attachOps();
 }
 function totals(){
   const z=()=>({inv:0,out:0,real:0,div:0,coup:0,tax:0,fee:0,vm:0}),T=z(),Y=z();let profit=0,miss=0;
-  const accounts=A.concat(CLOSED),pairs=internalTransfers(accounts),internalIn={},internalOut={};
-  pairs.forEach(x=>{
-    const rub=x.amount*(x.currency==='rub'?1:(FXR[x.currency.toUpperCase()]||FXR.USD||80));
-    internalOut[x.outAccount]=(internalOut[x.outAccount]||0)+rub;
-    internalIn[x.inAccount]=(internalIn[x.inAccount]||0)+rub;
-  });
-  accounts.forEach(a=>{
+  A.concat(CLOSED).forEach(a=>{
     if(a.fr){const r=FR.rate;T.inv+=FR.inv*r;T.out+=FR.out*r;T.real+=FR.real*r;T.div+=FR.div*r;T.tax+=FR.tax*r;T.fee-=FR.comm*r;profit+=a.pr*r;return}
     if(!a.ops){if(!a.closed)miss++;return}
     for(const k in T){T[k]+=a.ops.T[k];Y[k]+=a.ops.Y[k]}
-    T.out-=internalOut[String(a.id)]||0;
-    T.inv-=internalIn[String(a.id)]||0;
     profit+=profitOf(a);
   });
-  return {T,Y,profit,miss,internalTransfers:pairs.length};
+  return {T,Y,profit,miss};
 }
 function opsRows(T,Y,profit,showY){
   const inc=T.div+T.coup,diff=profit-(T.real+inc+T.vm+T.tax+T.fee);
@@ -524,40 +478,14 @@ function opsRows(T,Y,profit,showY){
    +`<div class="kv"><span>Прибыль за всё время</span><b class="${cls(profit)}">${s(profit)}${T.inv?' · '+pc(profit/T.inv*100):''}</b></div>`
    +kv('Разница цены активов',diff)+kv('Прибыль от продаж',T.real,Y.real)+kv('Получено начислений',inc,Y.div+Y.coup)+kv('Налоги',T.tax,Y.tax)+kv('Комиссии',T.fee,Y.fee)+(T.vm?kv('Вариационная маржа',T.vm,Y.vm):'');
 }
-function apiHistoryDiag(ops){
-  const d=ops.rawDiag||{},types=Object.entries(d.types||{}).sort((a,b)=>b[1]-a[1]);
-  const inputs=d.inputs||[];
-  const money=inputs.filter(x=>x.v);
-  const rows=inputs.slice(0,100);
-  return `<details class="sub" style="margin-top:10px"><summary style="cursor:pointer;font-weight:600">Диагностика исходной истории API</summary><div style="margin-top:8px"><div class="kv"><span>Получено операций</span><b>${ops.n}</b></div><div class="kv"><span>Страниц API</span><b>${ops.pages||'—'}</b></div><div class="kv"><span>Самая ранняя дата</span><b>${esc(d.firstDate||'нет данных')}</b></div><div class="kv"><span>Самая поздняя дата</span><b>${esc(d.lastDate||'нет данных')}</b></div><div class="kv"><span>Операций типов INPUT / TRANSFER</span><b>${money.length} с ненулевой суммой</b></div>${ops.truncated?'<div class="sub dn">Загрузка остановлена на лимите страниц.</div>':''}<div class="sub" style="margin:8px 0">Типы, непосредственно полученные от API (до классификации):</div>${types.map(([k,v])=>`<div class="kv"><span>${esc(k||'Без типа')}</span><b>${v}</b></div>`).join('')}<div class="sub" style="margin:8px 0">Пополнения и похожие операции из исходного ответа API (${rows.length} первых по дате):</div>${rows.length?rows.map(o=>`<div class="item"><div class="top"><span>${esc(o.d)} · ${esc(o.t)}</span><b>${nf.format(o.v)} ${esc(o.c.toUpperCase())}</b></div><div class="sub">${esc(o.n||'Без названия')}${o.u?' · ID '+esc(o.u.slice(0,14))+'…':''}</div></div>`).join(''):'<div class="sub">Операций с типом INPUT / TRANSFER в исходном ответе нет.</div>'}</div></details>`;
-}
-function incomingDiag(ops){
-  const L=ops.IN||[];if(!L.length)return '<div class="sub" style="margin-top:8px">Операций, попавших в «Вложено», не найдено.</div>';
-  const groups={};L.forEach(o=>{const k=/SECUR|SECURITY_IN/.test(o.t)?'Поступление ценных бумаг':(/transfer|перевод/i.test(o.n+' '+o.desc)?'Перевод по описанию':'Денежное пополнение');groups[k]=(groups[k]||0)+o.v});
-  const rows=L.slice().sort((a,b)=>b.d.localeCompare(a.d)).slice(0,100);
-  return `<details class="sub" style="margin-top:10px"><summary style="cursor:pointer;font-weight:600">Из чего сложилось «Вложено»: ${L.length} операций</summary><div style="margin-top:8px">${Object.entries(groups).map(([k,v])=>`<div class="kv"><span>${k}</span><b>${m(v)}</b></div>`).join('')}<div class="sub" style="margin:8px 0">Ниже — последние ${rows.length} операций из ${L.length}. Суммы рассчитаны той же логикой, что и показатель «Вложено».</div>${rows.map(o=>`<div class="item"><div class="top"><span>${esc(o.d)} · ${esc(o.t)}</span><b>${m(o.v)}</b></div><div class="sub">${esc(o.n||o.desc||'Без названия')}${o.q?` · ${nq.format(o.q)} шт.`:''}${o.u?` · UID ${esc(o.u.slice(0,12))}…`:''}</div></div>`).join('')}</div></details>`;
-}
-function outgoingDiag(ops){
-  const L=ops.OUT||[];if(!L.length)return '<div class="sub" style="margin-top:8px">Операций, попавших в «Выведено», не найдено.</div>';
-  const groups={};L.forEach(o=>{const k=/SECUR|SECURITY_OUT/.test(o.t)?'Списание ценных бумаг':(/transfer|перевод/i.test(o.n+' '+o.desc)?'Перевод по описанию':'Денежный вывод');groups[k]=(groups[k]||0)+o.v});
-  const rows=L.slice().sort((a,b)=>b.d.localeCompare(a.d)).slice(0,100);
-  return `<details class="sub" style="margin-top:10px"><summary style="cursor:pointer;font-weight:600">Из чего сложилось «Выведено»: ${L.length} операций</summary><div style="margin-top:8px">${Object.entries(groups).map(([k,v])=>`<div class="kv"><span>${k}</span><b>${m(v)}</b></div>`).join('')}<div class="sub" style="margin:8px 0">Ниже — последние ${rows.length} операций из ${L.length}. Суммы рассчитаны той же логикой, что и показатель «Выведено».</div>${rows.map(o=>`<div class="item"><div class="top"><span>${esc(o.d)} · ${esc(o.t)}</span><b>${m(o.v)}</b></div><div class="sub">${esc(o.n||o.desc||'Без названия')}${o.q?` · ${nq.format(o.q)} шт.`:''}${o.u?` · UID ${esc(o.u.slice(0,12))}…`:''}</div></div>`).join('')}</div></details>`;
-}
-function unclassifiedDiag(ops){
-  const L=(ops.UN||[]).filter(o=>o.v||o.u);
-  if(!L.length)return '';
-  const groups={};L.forEach(o=>{const k=o.t||'Без типа';groups[k]=(groups[k]||0)+o.v});
-  const rows=L.slice().sort((a,b)=>b.d.localeCompare(a.d)).slice(0,100);
-  return `<details class="sub" style="margin-top:10px"><summary style="cursor:pointer;font-weight:600">Операции, не отнесённые к пополнениям или выводам: ${L.length}</summary><div style="margin-top:8px"><div class="sub">Они не входят в «Вложено» или «Выведено». Проверьте, нет ли здесь переводов или пополнений, которые брокер отдаёт под другим типом.</div>${Object.entries(groups).map(([k,v])=>`<div class="kv"><span>${esc(k)} · ${L.filter(o=>o.t===k).length} шт.</span><b>${m(v)}</b></div>`).join('')}<div class="sub" style="margin:8px 0">Последние ${rows.length} операций из ${L.length}.</div>${rows.map(o=>`<div class="item"><div class="top"><span>${esc(o.d)} · ${esc(o.t)}</span><b>${m(o.v,o.c)}</b></div><div class="sub">${esc(o.n||o.desc||'Без названия')}${o.q?` · ${nq.format(o.q)} шт.`:''}${o.u?` · UID ${esc(o.u.slice(0,12))}…`:''}</div></div>`).join('')}</div></details>`;
-}
 function opsCard(a){
   if(!a.ops)return `<div class="card"><div class="item sub">${esc(OE[a.id]||'Считаю операции…')}</div></div>`;
-  return `<div class="card">${opsRows(a.ops.T,a.ops.Y,profitOf(a),true)}</div><div class="sub" style="margin-top:8px">Прибыль = стоимость сейчас + выведено − вложено. «Разница цены активов» — остаток, не объяснённый продажами, начислениями, налогами и комиссиями. Суммы в валюте пересчитаны по курсу ЦБ на сегодня. «Год» — с 1 января.</div>${a.ops.IMP?`<div class="sub" style="margin-top:8px">В счёт поступили бумаги или деньги на ${m(a.ops.IMP.v)} (около ${dmy(a.ops.IMP.d)}), которых нет в списке операций брокера. Приложение определило их по остаткам и учло как вложение, а не как прибыль.</div>`:''}${diagOps(a.ops)}${apiHistoryDiag(a.ops)}${incomingDiag(a.ops)}${outgoingDiag(a.ops)}${unclassifiedDiag(a.ops)}${a.ops.truncated?'<div class="sub dn" style="margin-top:8px">Внимание: брокер вернул ещё страницы операций, но достигнут предел загрузки (60 000 операций). Данные могут быть неполными.</div>':''}`;
+  return `<div class="card">${opsRows(a.ops.T,a.ops.Y,profitOf(a),true)}</div><div class="sub" style="margin-top:8px">Прибыль = стоимость сейчас + выведено − вложено. «Разница цены активов» — остаток, не объяснённый продажами, начислениями, налогами и комиссиями. Суммы в валюте пересчитаны по курсу ЦБ на сегодня. «Год» — с 1 января.</div>${a.ops.IMP?`<div class="sub" style="margin-top:8px">В счёт поступили бумаги или деньги на ${m(a.ops.IMP.v)} (около ${dmy(a.ops.IMP.d)}), которых нет в списке операций брокера. Приложение определило их по остаткам и учло как вложение, а не как прибыль.</div>`:''}${diagOps(a.ops)}`;
 }
 function profitCard(){
   const t=totals();
   if(t.miss&&!t.T.inv)return `<div class="card"><div class="item sub">Считаю операции…</div></div>`;
-  return `<div class="card">${opsRows(t.T,t.Y,t.profit,true)}</div>${t.internalTransfers?`<div class="sub" style="margin-top:8px">Внутренние переводы между учтёнными счетами (${t.internalTransfers}) исключены из «Вложено» и «Выведено»; на общую прибыль они не влияют.</div>`:''}${t.miss?`<div class="sub" style="margin-top:8px">Операции загружены не по всем счетам (${t.miss}), итог неполный.</div>`:''}`;
+  return `<div class="card">${opsRows(t.T,t.Y,t.profit,true)}</div>${t.miss?`<div class="sub" style="margin-top:8px">Операции загружены не по всем счетам (${t.miss}), итог неполный.</div>`:''}`;
 }
 function profCell(){
   const t=totals();
@@ -655,7 +583,7 @@ function payoutsAcc(a){
   ${EVR&&tot?`<div class="kv"><span>Дивиденды и купоны за 12 месяцев</span><b>${m(tot)}</b></div>`:''}${upcomingRows(up,5,'ev'+a.id)}</div>`;
 }
 /* ---------- резервная копия и смена PIN ---------- */
-const BK_SKIP=['inf','ev','evv','cd','uid','im','fxu','bkAt','bkSnooze'];
+const BK_SKIP=['inf','ev','evv','cd','uid','im','fxu','bkAt','bkSnooze','fxh','fxi'];
 const pickST=()=>{const o={};Object.keys(ST).forEach(k=>{if(!BK_SKIP.includes(k))o[k]=ST[k]});return o};
 async function makeBackup(phrase){return 'CAPBK1:'+await seal(JSON.stringify({v:1,t:Date.now(),st:pickST(),fr:FR}),phrase)}
 async function readBackup(text,phrase){const x=String(text).trim();if(!x.startsWith('CAPBK1:'))throw new Error('format');return JSON.parse(await unseal(x.slice(7),phrase))}
@@ -792,18 +720,6 @@ function sectorOf(h){
   if(RX.energy.test(s0))return 'Энергетика';
   return h.known?'Прочее':'Не определено';
 }
-// Известные тикеры выделенных заблокированных частей фондов Т-Капитала.
-// Это отдельные позиции, возникшие при разделении исходных фондов из-за блокировок.
-// Не обнуляем их стоимость и не меняем расчёт прибыли: используем тикер только
-// для классификации позиции в разделе «Ограничения».
-const BLOCKED_SPLITS={
-  TUSD2:{parent:'TUSD',label:'выделенная заблокированная часть TUSD'},
-  TEUR2:{parent:'TEUR',label:'выделенная заблокированная часть TEUR'},
-  TSPX2:{parent:'TSPX',label:'выделенная заблокированная часть TSPX'},
-  TECH2:{parent:'TECH',label:'выделенная заблокированная часть TECH'},
-  TBIO2:{parent:'TBIO',label:'выделенная заблокированная часть TBIO'},
-  TIPO2:{parent:'TIPO',label:'выделенная заблокированная часть TIPO'}
-};
 function holdings(a){
   const out=[];
   if(a.fr){
@@ -824,9 +740,8 @@ function holdings(a){
       cr=CRCUR[code]||'';
     }
     if(t==='bond'&&((i.nc&&i.nc.toUpperCase()!=='RUB')||USD_BONDS.includes(String(x.ticker||''))))code=(i.nc&&i.nc.toUpperCase()!=='RUB'?i.nc:'USD').toUpperCase();
-    const ticker=String(x.ticker||'').toUpperCase(),split=BLOCKED_SPLITS[ticker];
-    const why=split?split.label:(/заблокиров/i.test(a.name)&&t!=='currency'?'на счёте «'+a.name+'»':(x.blocked===true||i.bf)?'заблокирована брокером или биржей':((t==='share'||t==='etf')&&((i.cr&&i.cr!=='RU')||(!i.cr&&code!=='RUB'))?'иностранная бумага, риск ограничений':''));
-    out.push({n,tk:x.ticker||'',u:x.instrumentUid,acc:a.name,v,blk:!!why,why,split:split||null,t,cur:code,cr,crn:i.crn||'',sec:i.sec||'',known:!!i.v});
+    const why=/заблокиров/i.test(a.name)&&t!=='currency'?'на счёте «'+a.name+'»':(x.blocked===true||i.bf)?'заблокирована брокером или биржей':((t==='share'||t==='etf')&&((i.cr&&i.cr!=='RU')||(!i.cr&&code!=='RUB')))?'иностранная бумага, риск ограничений':'';
+    out.push({n,tk:x.ticker||'',u:x.instrumentUid,acc:a.name,v,blk:!!why,why,t,cur:code,cr,crn:i.crn||'',sec:i.sec||'',known:!!i.v});
   });
   return out;
 }
@@ -857,7 +772,7 @@ function structCard(items,sc,showAcc,fut,goL){
       const list=open?r[2].map(i=>`<div class="mem"><span>${esc(i.n)}</span><span>${m(i.v)} · ${nf.format(base?i.v/base*100:0)}%</span></div>`).join(''):'';
       return `<div class="item${r[2].length?' xr':''}"${r[2].length?` data-x="${esc(key)}"`:''}><div class="top"><span>${r[2].length?(open?'▾':'▸')+' ':''}${r[0]}</span><b>${m(r[1])}</b></div><div class="top sub"><span>${nf.format(p)}%</span><span></span></div><div class="bar"><b style="width:${Math.max(Math.min(p,100),.5)}%"></b></div>${list}</div>`;
     }).join('');
-    return `${tabs}<div class="card">${body2}</div><div class="sub" style="margin-top:8px">Заблокировано и с риском ограничений — все бумаги счёта «Заблокированное», бумаги, заблокированные брокером или биржей, выделенные части фондов (TUSD2, TEUR2, TSPX2, TECH2, TBIO2 и TIPO2), и иностранные бумаги, которые могут оказаться недоступными. Выделенные части учитываются по фактической оценке брокера как отдельные позиции. Под фьючерсы — гарантийное обеспечение (ГО), которое биржа удерживает по открытым позициям. Ликвидная часть — всё остальное.</div>`;
+    return `${tabs}<div class="card">${body2}</div><div class="sub" style="margin-top:8px">Заблокировано и с риском ограничений — все бумаги счёта «Заблокированное», бумаги, заблокированные брокером или биржей, и иностранные бумаги, которые могут оказаться недоступными. Под фьючерсы — гарантийное обеспечение (ГО), которое биржа удерживает по открытым позициям. Ликвидная часть — всё остальное.</div>`;
   }
   const body=rows.map(r=>{
     const p=base?r.v/base*100:0,key=sc+':d'+dim+':'+r.k,open=EX[key];
@@ -1001,7 +916,7 @@ async function buildHistory(){
     const yy=new Date().getFullYear()+'-01-01';
     acc.forEach(a=>{
       const r=accSeries(a,dates,CM,FXU);VA[a.id]=r.out;anom+=r.anom;dates.forEach(d=>VT[d]+=r.out[d]);
-      if(r.imp>1000&&!a.ops.IMP){a.ops.IMP={d:r.impD,v:r.imp};a.ops.FL.push({d:r.impD,v:r.imp});a.ops.T.inv+=r.imp;if(r.impD>=yy)a.ops.Y.inv+=r.imp}
+      if(r.imp>1000&&!a.ops.IMP){a.ops.IMP={d:r.impD,v:r.imp};applyManual(a)}
     });
     const FL=acc.flatMap(a=>a.ops.FL);
     const y0=(new Date().getFullYear()-1)+'-12-31',yd1=addDays(today,-1),yd2=addDays(today,-2);
@@ -1187,6 +1102,97 @@ async function afterLoad(){
     enrich().then(n=>{if(n)rerender()}).catch(()=>{});
     await buildHistory();rerender();
   }catch(e){}
+}
+/* ---------- ручные операции и курс на дату ---------- */
+const MO_DEF=[
+  {d:'2022-06-20',c:'RUB',v:969452.01},
+  {d:'2022-06-20',c:'USD',v:11161.32,r:56.0175},
+  {d:'2022-06-20',c:'CNY',v:5000},
+  {d:'2022-06-20',c:'USD',v:-8085,r:56.0175},
+  {d:'2022-06-28',c:'USD',v:-6660}
+];
+async function fxFetch(cur,date){
+  const H=ST.fxh=ST.fxh||{},key=cur+'|'+date;
+  if(H[key])return H[key];
+  try{
+    ST.fxi=ST.fxi||{};
+    if(ST.fxi[cur]===undefined){
+      const tk={USD:'USD000UTSTOM',EUR:'EUR_RUB__TOM',CNY:'CNYRUB_TOM'}[cur];
+      if(!tk)ST.fxi[cur]='';
+      else{const r=await api('InstrumentsService/FindInstrument',{query:tk});const c=(r.instruments||[]).find(i=>String(i.ticker).toUpperCase()===tk);ST.fxi[cur]=c?c.uid:''}
+    }
+    if(!ST.fxi[cur])return 0;
+    const r=await api2('MarketDataService/GetCandles',{instrumentId:ST.fxi[cur],from:addDays(date,-7)+'T00:00:00Z',to:date+'T23:59:59Z',interval:'CANDLE_INTERVAL_DAY'});
+    const cs=(r.candles||[]).map(x=>[String(x.time).slice(0,10),q(x.close)]).filter(x=>x[0]<=date&&x[1]>0).sort((x,y)=>x[0]<y[0]?-1:1);
+    if(cs.length){H[key]=cs[cs.length-1][1];return H[key]}
+  }catch(e){}
+  return 0;
+}
+async function prefetchFx(pairs){
+  const seen=new Set(),L=[];
+  pairs.forEach(p=>{const k=p[0]+'|'+p[1];if(!seen.has(k)&&!(ST.fxh&&ST.fxh[k])&&L.length<250){seen.add(k);L.push(p)}});
+  let i=0;const work=async()=>{while(i<L.length){const p=L[i++];await fxFetch(p[0],p[1])}};
+  await Promise.all([work(),work(),work(),work(),work()]);
+  if(L.length)save();
+}
+const fxPairs=items=>{const out=[];items.forEach(o=>{const c=String((o.payment&&o.payment.currency)||'rub').toUpperCase();if(c==='RUB')return;if(/INPUT|OUTPUT|INP_MULTI|OUT_MULTI/.test(String(o.type)))out.push([c,String(o.date).slice(0,10)])});return out};
+const manualPairs=()=>{const out=[];Object.keys(ST.mo||{}).forEach(id=>ST.mo[id].forEach(m0=>{const c=String(m0.c).toUpperCase();if(c!=='RUB'&&!+m0.r)out.push([c,m0.d])}));return out};
+const moRate=m0=>{const c=String(m0.c).toUpperCase();return c==='RUB'?1:(+m0.r||(ST.fxh&&ST.fxh[c+'|'+m0.d])||FXR[c]||FXR.USD||80)};
+function seedManual(){
+  ST.mo=ST.mo||{};ST.moSeeded=ST.moSeeded||{};let ch=false;
+  A.forEach(a=>{if(!a.fr&&/заблокир/i.test(a.name)&&!ST.moSeeded[a.id]){ST.mo[a.id]=MO_DEF.map(x=>Object.assign({},x));ST.moSeeded[a.id]=1;ch=true}});
+  if(ch)save();
+}
+function applyManual(a){
+  const o=a.ops;if(!o)return;
+  if(!o.base)o.base={T:Object.assign({},o.T),Y:Object.assign({},o.Y),FL:o.FL.slice(),R:o.R.length,n:o.n};
+  const B=o.base,yy=new Date().getFullYear()+'-01-01',rs=addDays(iso(new Date()),-380);
+  o.T=Object.assign({},B.T);o.Y=Object.assign({},B.Y);o.FL=B.FL.slice();o.R=o.R.slice(0,B.R);o.n=B.n;o.MOUSED=[];
+  ((ST.mo&&ST.mo[a.id])||[]).forEach((m0,i)=>{
+    const c=String(m0.c).toUpperCase();
+    const dup=B.FL.some(f=>f.c===c&&f.nv&&Math.abs(f.nv-Math.abs(m0.v))<=Math.abs(m0.v)*.005&&Math.abs((new Date(f.d)-new Date(m0.d))/864e5)<=3&&((f.v>0)===(m0.v>0)));
+    o.MOUSED[i]=!dup;if(dup)return;
+    const rub=Math.abs(m0.v)*moRate(m0);
+    if(m0.v>0){o.T.inv+=rub;if(m0.d>=yy)o.Y.inv+=rub;o.FL.push({d:m0.d,v:rub,c,nv:Math.abs(m0.v)})}
+    else{o.T.out+=rub;if(m0.d>=yy)o.Y.out+=rub;o.FL.push({d:m0.d,v:-rub,c,nv:Math.abs(m0.v)})}
+    if(m0.d>=rs){o.R.push({d:m0.d,t:m0.v>0?'INPUT':'OUTPUT',u:'',q:0,p:m0.v,c:c.toLowerCase(),v:0});o.n++}
+  });
+  if(o.IMP){o.T.inv+=o.IMP.v;if(o.IMP.d>=yy)o.Y.inv+=o.IMP.v;o.FL.push({d:o.IMP.d,v:o.IMP.v})}
+}
+function manualCard(a){
+  const L=(ST.mo&&ST.mo[a.id])||[];
+  const rows=L.map((m0,i)=>{
+    const r=moRate(m0),c=String(m0.c).toLowerCase(),used=!(a.ops&&a.ops.MOUSED&&a.ops.MOUSED[i]===false);
+    return `<div class="item"><div class="top"><span>${dmy(m0.d)} · ${m0.v>0?'Пополнение':'Вывод'} ${m(Math.abs(m0.v),c)}</span><b>${c==='rub'?'':'≈ '+m(Math.abs(m0.v)*r)}</b></div><div class="top sub"><span>${c==='rub'?'':'курс '+nf.format(r)+(+m0.r?' (задан)':'')}${used?'':' · не учтена: такая операция уже есть у брокера'}</span><span class="xr" data-mdel="${a.id}|${i}">убрать</span></div></div>`;
+  }).join('');
+  return `<div class="card">${rows||'<div class="item sub">Ручных операций нет. Здесь можно внести пополнения и выводы, которых нет в данных брокера, например за 2022 год.</div>'}
+  <div class="item"><label class="sub">Новая операция</label>
+   <input class="in" id="mod" type="date">
+   <select class="in" id="mocu"><option>RUB</option><option>USD</option><option>EUR</option><option>CNY</option></select>
+   <select class="in" id="mosg"><option value="1">Пополнение</option><option value="-1">Вывод</option></select>
+   <input class="in" id="moa" type="number" inputmode="decimal" placeholder="Сумма в валюте операции">
+   <input class="in" id="mor" type="number" inputmode="decimal" placeholder="Курс к рублю (необязательно)">
+   <button class="btn" data-madd="${a.id}">Добавить</button><div class="sub" id="mom" style="margin-top:8px"></div></div></div>
+  <div class="sub" style="margin-top:8px">Операции учитываются во «Вложено» и «Выведено», в прибыли и среднегодовой доходности. Если курс не указан, берётся курс на дату операции с биржи. Операция не будет учтена дважды, если такая же уже есть у брокера (в пределах 3 дней).</div>`;
+}
+async function refreshManual(id,d){
+  try{await prefetchFx(manualPairs())}catch(e){}
+  const a=A.concat(CLOSED).find(x=>x.id===id);if(a)applyManual(a);
+  save();
+  if(d&&d>=addDays(iso(new Date()),-380)){HI=null;HST='idle';buildHistory().then(rerender)}
+  redraw();
+}
+function addManual(id){
+  const d=$('mod').value,c=$('mocu').value,sg=+$('mosg').value,amt=Math.abs(+$('moa').value),r=+$('mor').value,msg=$('mom');
+  if(!d){msg.textContent='Укажите дату.';return}
+  if(!amt){msg.textContent='Укажите сумму.';return}
+  ST.mo=ST.mo||{};(ST.mo[id]=ST.mo[id]||[]).push(Object.assign({d,c,v:sg*amt},r>0?{r}:{}));
+  msg.textContent='Считаю…';
+  refreshManual(id,d);
+}
+function delManual(key){
+  const z=key.split('|'),id=z[0],i=+z[1],L=(ST.mo&&ST.mo[id])||[],d=L[i]&&L[i].d;
+  ST.mo[id]=L.filter((_,k)=>k!==i);refreshManual(id,d);
 }
 /* ---------- Freedom: загрузка отчёта брокера (JSON) ---------- */
 async function loadFR(){FR=null;try{const b=localStorage.getItem('frd');if(b&&PIN)FR=JSON.parse(await unseal(b,PIN))}catch(e){}}
